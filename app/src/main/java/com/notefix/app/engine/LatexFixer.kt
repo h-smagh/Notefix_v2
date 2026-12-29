@@ -508,7 +508,7 @@ object LatexFixer {
             val body = m.groupValues[2].trim()
             val rows = body.split("\\\\").map { it.trim() }.filter { it.isNotEmpty() }
             when (env) {
-                "cases" -> "{ " + rows.joinToString("; ") { r -> r.replace("&", " ") } + " }"
+                "cases" -> "\\{ " + rows.joinToString("; ") { r -> r.replace("&", " ") } + " \\}"
                 "pmatrix" -> "(" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + ")"
                 "bmatrix" -> "[" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + "]"
                 "vmatrix" -> "|" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + "|"
@@ -585,10 +585,10 @@ object LatexFixer {
             .replace("\\\\)", "\\)")
             .replace("\\\\[", "\\[")
             .replace("\\\\]", "\\]")
-            .replace(BROKEN_OPEN_BRACKET_REGEX, "\\[")
-            .replace(BROKEN_CLOSE_BRACKET_REGEX, "\\]")
-            .replace(BROKEN_OPEN_PAREN_REGEX, "\\(")
-            .replace(BROKEN_CLOSE_PAREN_REGEX, "\\)")
+            .replace(BROKEN_OPEN_BRACKET_REGEX) { "\\[" }
+            .replace(BROKEN_CLOSE_BRACKET_REGEX) { "\\]" }
+            .replace(BROKEN_OPEN_PAREN_REGEX) { "\\(" }
+            .replace(BROKEN_CLOSE_PAREN_REGEX) { "\\)" }
 
     private fun tokenizeMathSegments(line: String): List<Segment> {
         val segments = mutableListOf<Segment>()
