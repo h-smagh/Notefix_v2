@@ -93,7 +93,7 @@ object SymbolMaps {
         "ddots" to "⋱",
         "ast" to "∗",
         "star" to "⋆",
-        "circ" to "°",
+        "circ" to "∘",
         "bullet" to "•",
         "oplus" to "⊕",
         "otimes" to "⊗",

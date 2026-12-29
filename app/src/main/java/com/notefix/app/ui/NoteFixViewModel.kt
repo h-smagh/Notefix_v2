@@ -104,6 +104,16 @@ data class NoteFixUiState(
             noteEditorItems.filter { it.selected }.joinToString("\n\n") {
                 EditableItemHelper.serializeToMarkdown(it)
             }
+        } else if (hasCustomEdits && editableItems.isNotEmpty()) {
+            val md = editableItems.filter { it.selected }.joinToString("\n\n") {
+                EditableItemHelper.serializeToMarkdown(it)
+            }
+            val fixed = LatexFixer.fixNotebookNote(md, options)
+            when (options.outputMode) {
+                OutputMode.MARKDOWN -> fixed.markdown
+                OutputMode.RICHTEXT -> fixed.html
+                OutputMode.UNICODE -> fixed.plainText
+            }
         } else {
             sourceText
         }
@@ -115,7 +125,20 @@ data class NoteFixUiState(
         get() = if (exportFromPersonalNote) "text/markdown" else exportMimeType
 
     val activeExportPayload: String
-        get() = if (exportFromPersonalNote) activeExportSourceText else exportPayload
+        get() = if (exportFromPersonalNote) {
+            activeExportSourceText
+        } else if (hasCustomEdits && editableItems.isNotEmpty()) {
+            val body = activeExportSourceText
+            when (options.outputMode) {
+                OutputMode.RICHTEXT -> {
+                    val safeTitle = escapeHtmlTitle(activeExportTitle)
+                    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>$safeTitle</title></head><body>$body</body></html>"
+                }
+                else -> body
+            }
+        } else {
+            exportPayload
+        }
 
     val safeFileBaseName: String
         get() {
@@ -151,10 +174,18 @@ data class NoteFixUiState(
     val exportPayload: String
         get() = when (options.outputMode) {
             OutputMode.RICHTEXT ->
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${documentTitle.replace("<", "&lt;")}</title></head><body>${result.html}</body></html>"
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${escapeHtmlTitle(documentTitle.ifBlank { "Fixed Note" })}</title></head><body>${result.html}</body></html>"
             OutputMode.MARKDOWN -> result.markdown
             OutputMode.UNICODE -> result.plainText
         }
+
+    private fun escapeHtmlTitle(value: String): String =
+        value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 }
 
 class NoteFixViewModel(application: Application) : AndroidViewModel(application) {
@@ -378,7 +409,7 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
         val exists = state.personalNotes.any { it.id == draft.id }
         if (trimmedTitle.isEmpty() && content.isBlank() && !exists) {
             return state.copy(
-                noteEditorTitle = trimmedTitle,
+                noteEditorTitle = title,
                 noteEditorItems = items,
             )
         }
@@ -398,7 +429,7 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
         return state.copy(
             personalNotes = updatedList,
             activeNoteDraft = updatedNote,
-            noteEditorTitle = trimmedTitle,
+            noteEditorTitle = title,
             noteEditorItems = items,
         )
     }
@@ -408,7 +439,7 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
             if (state.isEditingPersonalNote) {
                 persistPersonalNoteState(state, title, state.noteEditorItems)
             } else {
-                state.copy(documentTitle = title.ifBlank { "Fixed Note" })
+                state.copy(documentTitle = title)
             }
         }
     }
@@ -800,7 +831,10 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
         val note = _uiState.value.personalNotes.firstOrNull { it.id == id } ?: return
         clearHistory()
         val parsedBlocks = if (note.content.isNotBlank()) {
-            LatexFixer.fixNotebookNote(note.content, _uiState.value.options).blocks
+            LatexFixer.fixNotebookNote(
+                note.content,
+                _uiState.value.options.copy(stripCitations = false),
+            ).blocks
         } else {
             emptyList()
         }
@@ -866,11 +900,14 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deletePersonalNote(id: String) {
+    fun deletePersonalNote(id: String): PersonalNote? {
+        var removed: PersonalNote? = null
         _uiState.update { state ->
+            removed = state.personalNotes.firstOrNull { it.id == id }
             val updatedList = state.personalNotes.filterNot { it.id == id }
             personalNotesStore.saveNotes(updatedList)
             val closeOverlay = state.activeNoteDraft?.id == id
+            if (closeOverlay) clearHistory()
             state.copy(
                 personalNotes = updatedList,
                 activeNoteDraft = if (closeOverlay) null else state.activeNoteDraft,
@@ -878,8 +915,50 @@ class NoteFixViewModel(application: Application) : AndroidViewModel(application)
                 noteEditorItems = if (closeOverlay) emptyList() else state.noteEditorItems,
                 exportFromPersonalNote = if (closeOverlay) false else state.exportFromPersonalNote,
                 overlay = if (closeOverlay) AppOverlay.NONE else state.overlay,
+                canUndo = if (closeOverlay) false else state.canUndo,
+                canRedo = if (closeOverlay) false else state.canRedo,
             )
         }
+        return removed
+    }
+
+    fun restorePersonalNote(note: PersonalNote) {
+        _uiState.update { state ->
+            if (state.personalNotes.any { it.id == note.id }) return@update state
+            val updatedList = PersonalNotesStore.sortNotes(state.personalNotes + note)
+            personalNotesStore.saveNotes(updatedList)
+            state.copy(personalNotes = updatedList)
+        }
+    }
+
+    fun saveConverterToPersonalNotes(): PersonalNote? {
+        val state = _uiState.value
+        val content = if (state.hasCustomEdits && state.editableItems.isNotEmpty()) {
+            serializeBlocks(state.editableItems).trim()
+        } else {
+            state.result.markdown.ifBlank { state.result.plainText }.trim()
+        }
+        if (content.isBlank()) return null
+        val title = state.documentTitle.trim().ifBlank { EditableItemHelper.deriveTitle(state.result.blocks) }
+        val now = System.currentTimeMillis()
+        val newNote = PersonalNote(
+            title = title,
+            content = content,
+            createdAt = now,
+            updatedAt = now,
+        )
+        _uiState.update { current ->
+            val updatedList = PersonalNotesStore.sortNotes(current.personalNotes + newNote)
+            personalNotesStore.saveNotes(updatedList)
+            current.copy(personalNotes = updatedList)
+        }
+        return newNote
+    }
+
+    fun importSharedText(text: String) {
+        if (text.isBlank()) return
+        updateInput(text)
+        _uiState.update { it.copy(currentTab = AppTab.CONVERTER, overlay = AppOverlay.NONE) }
     }
 
     fun activePersonalNoteText(): String {

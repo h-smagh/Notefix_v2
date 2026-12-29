@@ -42,12 +42,29 @@ object ClipboardHelper {
         }
     }
 
-    fun shareText(context: Context, text: String, subject: String = "Fixed Note") {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TEXT, text)
+    fun shareText(
+        context: Context,
+        text: String,
+        subject: String = "Fixed Note",
+        htmlText: String? = null,
+    ): Boolean {
+        return try {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, text)
+                if (!htmlText.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_HTML_TEXT, htmlText)
+                }
+            }
+            val chooser = Intent.createChooser(sendIntent, subject)
+            if (context !is android.app.Activity) {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
         }
-        context.startActivity(Intent.createChooser(sendIntent, subject))
     }
 }

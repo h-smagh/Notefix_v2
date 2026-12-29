@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.notefix.app.engine.InlineSpan
 import com.notefix.app.engine.NoteBlock
@@ -85,6 +88,7 @@ fun NotePreview(
                                 color = cs.onSurface,
                                 letterSpacing = (-0.4).sp,
                             ),
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
                 }
@@ -365,7 +369,7 @@ private fun buildSpannedText(
                 )
                 span.sup -> addStyle(
                     SpanStyle(
-                        fontSize = 10.sp,
+                        fontSize = 0.72.em,
                         baselineShift = BaselineShift.Superscript,
                     ),
                     start,
@@ -373,7 +377,7 @@ private fun buildSpannedText(
                 )
                 span.sub -> addStyle(
                     SpanStyle(
-                        fontSize = 10.sp,
+                        fontSize = 0.72.em,
                         baselineShift = BaselineShift.Subscript,
                     ),
                     start,

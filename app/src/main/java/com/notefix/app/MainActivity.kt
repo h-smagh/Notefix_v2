@@ -1,5 +1,6 @@
 package com.notefix.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -78,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,12 +117,40 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var incomingSharedText = mutableStateOf<String?>(null)
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedText(intent)?.let { incomingSharedText.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            extractSharedText(intent)?.let { incomingSharedText.value = it }
+        }
         enableEdgeToEdge()
         setContent {
             val vm: NoteFixViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val pendingShared by incomingSharedText
+
+            LaunchedEffect(pendingShared) {
+                val text = pendingShared ?: return@LaunchedEffect
+                vm.importSharedText(text)
+                incomingSharedText.value = null
+            }
 
             LaunchedEffect(state.darkMode) {
                 if (state.darkMode) {
@@ -165,7 +196,7 @@ private fun NoteFixApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var copied by remember { mutableStateOf(false) }
+    var copied by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -179,19 +210,23 @@ private fun NoteFixApp(
     val savedImageMsg = stringResource(R.string.snackbar_saved_image)
     val savedCardsFormat = stringResource(R.string.snackbar_saved_cards)
     val saveFailedMsg = stringResource(R.string.snackbar_save_failed)
+    val shareFailedMsg = stringResource(R.string.snackbar_share_failed)
+    val noteRestoredMsg = stringResource(R.string.snackbar_note_restored)
 
-    var pendingCardIndex by remember { mutableStateOf(0) }
+    var pendingCardIndex by rememberSaveable { mutableStateOf(0) }
+    var pendingFilePayload by remember { mutableStateOf<String?>(null) }
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(state.activeExportMimeType),
     ) { uri ->
+        val payloadSnapshot = pendingFilePayload ?: state.activeExportPayload
+        pendingFilePayload = null
         if (uri != null) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(state.activeExportPayload.toByteArray(Charsets.UTF_8))
-                        }
+                        val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+                        stream.use { it.write(payloadSnapshot.toByteArray(Charsets.UTF_8)) }
                         true
                     } catch (_: Exception) {
                         false
@@ -212,13 +247,14 @@ private fun NoteFixApp(
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+                        stream.use {
                             NoteExporter.exportPdf(
                                 context = context,
                                 blocks = blocksSnapshot,
                                 title = titleSnapshot,
                                 config = configSnapshot,
-                                outputStream = stream,
+                                outputStream = it,
                             )
                         }
                         true
@@ -241,13 +277,14 @@ private fun NoteFixApp(
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+                        stream.use {
                             NoteExporter.exportPng(
                                 context = context,
                                 blocks = blocksSnapshot,
                                 title = titleSnapshot,
                                 config = configSnapshot,
-                                outputStream = stream,
+                                outputStream = it,
                             )
                         }
                         true
@@ -271,14 +308,15 @@ private fun NoteFixApp(
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+                        stream.use {
                             NoteExporter.exportPngCard(
                                 context = context,
                                 blocks = blocksSnapshot,
                                 title = titleSnapshot,
                                 config = configSnapshot,
                                 cardIndex = indexSnapshot,
-                                outputStream = stream,
+                                outputStream = it,
                             )
                         }
                         true
@@ -443,8 +481,15 @@ private fun NoteFixApp(
                 },
                 onDeleteNote = personalDraft?.let { draft ->
                     {
-                        viewModel.deletePersonalNote(draft.id)
-                        showMessage(deletedNoteMsg)
+                        val deleted = viewModel.deletePersonalNote(draft.id)
+                        if (deleted != null) {
+                            showUndoMessage(deletedNoteMsg) {
+                                viewModel.restorePersonalNote(deleted)
+                                showMessage(noteRestoredMsg)
+                            }
+                        } else {
+                            showMessage(deletedNoteMsg)
+                        }
                     }
                 },
                 onShowMessage = showMessage,
@@ -487,6 +532,7 @@ private fun NoteFixApp(
                     saveAllCardsFolderLauncher.launch(null)
                 },
                 onExportNote = {
+                    pendingFilePayload = state.activeExportPayload
                     saveFileLauncher.launch("${state.safeFileBaseName}.${state.activeExportExtension}")
                 },
             )
@@ -498,6 +544,24 @@ private fun NoteFixApp(
             )
         }
         return
+    }
+
+    val sharePrimary: () -> Unit = {
+        if (state.hasContent) {
+            val textToShare = if (state.options.outputMode == OutputMode.MARKDOWN) {
+                state.result.markdown
+            } else {
+                state.result.plainText
+            }
+            val htmlToShare = if (state.options.outputMode == OutputMode.RICHTEXT) state.result.html else null
+            val ok = ClipboardHelper.shareText(
+                context = context,
+                text = textToShare,
+                subject = state.documentTitle.ifBlank { "Fixed Note" },
+                htmlText = htmlToShare,
+            )
+            if (!ok) showMessage(shareFailedMsg)
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -522,6 +586,7 @@ private fun NoteFixApp(
                             onApplyTheme = viewModel::toggleDarkMode,
                         )
                     },
+                    onShare = sharePrimary,
                     onCopy = copyPrimary,
                     onBrandClick = { viewModel.selectTab(AppTab.CONVERTER) },
                 )
@@ -636,13 +701,22 @@ private fun NoteFixApp(
 
                             AppTab.NOTES -> {
                                 val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
+                                val deletedNoteMsg = stringResource(R.string.snackbar_note_deleted)
                                 PersonalNotesScreen(
                                     notes = state.personalNotes,
                                     onCreateNote = { initialFolder -> viewModel.openNewPersonalNote(initialFolder) },
                                     onOpenNote = viewModel::openPersonalNote,
                                     onTogglePin = viewModel::togglePinPersonalNote,
                                     onUpdateFolder = viewModel::updatePersonalNoteFolder,
-                                    onDeleteNote = viewModel::deletePersonalNote,
+                                    onDeleteNote = { id ->
+                                        val deleted = viewModel.deletePersonalNote(id)
+                                        if (deleted != null) {
+                                            showUndoMessage(deletedNoteMsg) {
+                                                viewModel.restorePersonalNote(deleted)
+                                                showMessage(noteRestoredMsg)
+                                            }
+                                        }
+                                    },
                                     onSendToHome = { note ->
                                         viewModel.sendPersonalNoteToHome(note.title, note.content)
                                         showMessage(sentHomeMsg)
@@ -677,6 +751,7 @@ private fun NoteFixTopBar(
     showCopyAction: Boolean,
     darkMode: Boolean,
     onToggleDarkMode: (Offset?) -> Unit,
+    onShare: () -> Unit,
     onCopy: () -> Unit,
     onBrandClick: () -> Unit,
 ) {
@@ -740,8 +815,22 @@ private fun NoteFixTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if (showCopyAction && canCopy) {
+                        IconButton(
+                            onClick = onShare,
+                            modifier = Modifier.testTag("share_fixed_note_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.share_note_cd),
+                                modifier = Modifier.size(20.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { onToggleDarkMode(toggleButtonCenter) },
                         modifier = Modifier
@@ -774,7 +863,7 @@ private fun NoteFixTopBar(
                             onClick = onCopy,
                             enabled = canCopy,
                             shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = cs.primary,
                                 contentColor = cs.onPrimary,
@@ -790,7 +879,7 @@ private fun NoteFixTopBar(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(if (copied) R.string.copied else R.string.copy_fixed_note),
+                                text = stringResource(if (copied) R.string.copied else R.string.copy_short),
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
                                 maxLines = 1,
                             )

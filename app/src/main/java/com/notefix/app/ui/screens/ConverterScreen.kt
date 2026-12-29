@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -170,6 +171,7 @@ fun ConverterScreen(
                     },
                     onOpenEditor = onOpenEditor,
                     onOpenExportStudio = onOpenExportStudio,
+                    onTrySample = onChangeInput,
                     modifier = paneMod,
                 )
             }
@@ -353,14 +355,16 @@ private fun OutputViewerPane(
     onCopyPlain: () -> Unit,
     onOpenEditor: () -> Unit,
     onOpenExportStudio: () -> Unit,
+    onTrySample: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
     val shape = RoundedCornerShape(12.dp)
     val isPreview = state.outputViewMode == OutputViewMode.PREVIEW
-    val isPlain = !isPreview && state.options.outputMode != OutputMode.RICHTEXT
+    val isPlain = !isPreview && state.options.outputMode == OutputMode.UNICODE
     val isHtml = !isPreview && state.options.outputMode == OutputMode.RICHTEXT
+    val isMd = !isPreview && state.options.outputMode == OutputMode.MARKDOWN
 
     Surface(
         modifier = modifier,
@@ -418,6 +422,15 @@ private fun OutputViewerPane(
                             testTag = "output_mode_richtext",
                             onClick = {
                                 onSelectOutputMode(OutputMode.RICHTEXT)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.output_markdown_short),
+                            selected = isMd,
+                            testTag = "output_mode_markdown",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.MARKDOWN)
                                 onSelectViewMode(OutputViewMode.SOURCE)
                             },
                         )
@@ -538,6 +551,24 @@ private fun OutputViewerPane(
                             color = colors.textMuted,
                             textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val sample = com.notefix.app.engine.NotePresets.ALL.firstOrNull()?.content
+                                if (!sample.isNullOrBlank()) {
+                                    onTrySample(sample)
+                                }
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, cs.outline),
+                            modifier = Modifier.testTag("try_sample_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_try_sample),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface,
+                            )
+                        }
                     }
                 } else {
                     AnimatedContent(
@@ -553,15 +584,17 @@ private fun OutputViewerPane(
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
                             ) {
-                                Text(
-                                    text = state.sourceText,
-                                    style = TextStyle(
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 12.sp,
-                                        lineHeight = 19.5.sp,
-                                        color = colors.textBody,
-                                    ),
-                                )
+                                SelectionContainer {
+                                    Text(
+                                        text = state.sourceText,
+                                        style = TextStyle(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 12.sp,
+                                            lineHeight = 19.5.sp,
+                                            color = colors.textBody,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

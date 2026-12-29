@@ -218,9 +218,109 @@ class LatexFixerTest {
     fun parsesHorizontalRules() {
         val input = "First\n---\nSecond\n***\nThird\n___\nFourth"
         val result = LatexFixer.fixNotebookNote(input)
-        assertEquals(1, result.blocks.count { it is NoteBlock.Divider })
+        assertEquals(3, result.blocks.count { it is NoteBlock.Divider })
         assertTrue(result.html.contains("<hr>"))
         assertTrue(result.markdown.contains("\n---\n"))
         assertFalse(result.blocks.any { it is NoteBlock.Paragraph && it.spans.joinToString("") { s -> s.text } == "---" })
+    }
+
+    @Test
+    fun preservesOptionalRootIndexWhenStrippingCitations() {
+        val input = """Cube root is \(\sqrt[3]{27} = 3\) and array is \(A[0]\) [12]."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions(stripCitations = true))
+
+        assertTrue(result.plainText.contains("∛27 = 3"))
+        assertTrue(result.plainText.contains("A[0]"))
+        assertFalse(result.plainText.contains("[12]"))
+        assertEquals(1, result.stats.citationsRemoved)
+    }
+
+    @Test
+    fun convertsMathSubtractionToMinusSignNotEnDash() {
+        val input = """Compute \(10 - 3 = 7\) and \(100 - 25 = 75\)."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions())
+
+        assertTrue(result.plainText.contains("10 − 3 = 7"))
+        assertTrue(result.plainText.contains("100 − 25 = 75"))
+        assertFalse(result.plainText.contains("10–3"))
+    }
+
+    @Test
+    fun convertsRichTextScriptsToUnicodeInPlainText() {
+        val input = """Water is \(H_2O\) and concentration is \(10^{-3}\)."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions(outputMode = OutputMode.RICHTEXT))
+
+        assertTrue(result.html.contains("H<sub>2</sub>O"))
+        assertTrue(result.html.contains("10<sup>-3</sup>"))
+        assertTrue(result.plainText.contains("H₂O"))
+        assertTrue(result.plainText.contains("10⁻³"))
+    }
+
+    @Test
+    fun protectsInlineCodeSpansFromMathStylingAndCitations() {
+        val input = """Keep `**bold**` and `$50` and `arr[0]` verbatim, with real **bold** [7]."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions(stripCitations = true, preserveBoldItalic = true))
+
+        assertTrue(result.html.contains("<code>**bold**</code>"))
+        assertTrue(result.html.contains("<code>arr[0]</code>"))
+        assertTrue(result.html.contains("<strong>bold</strong>"))
+        assertFalse(result.plainText.contains("[7]"))
+        assertEquals(1, result.stats.citationsRemoved)
+    }
+
+    @Test
+    fun stripsRawSentinelCharsToPreventInjection() {
+        val input = "Safe \u0001B\u0002injected\u0001/B\u0002 text"
+        val result = LatexFixer.fixNotebookNote(input, FixOptions())
+
+        assertFalse(result.html.contains("<strong>injected</strong>"))
+        assertFalse(result.plainText.contains("\u0001"))
+        assertFalse(result.plainText.contains("\u0002"))
+    }
+
+    @Test
+    fun mapsCircToCompositionAndDegreeInSuperscript() {
+        val input = """Composition \(f \circ g\) at \(37^\circ\text{C}\)."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions())
+
+        assertTrue(result.plainText.contains("f ∘ g"))
+        assertTrue(result.plainText.contains("37°C"))
+    }
+
+    @Test
+    fun preservesEscapedPipesInMarkdownTablesAndIgnoresIndentedTabs() {
+        val tableInput = """
+            | Expr | Meaning |
+            | --- | --- |
+            | \|x\| | Absolute value |
+        """.trimIndent()
+        val tableRes = LatexFixer.fixNotebookNote(tableInput, FixOptions())
+        assertEquals(1, tableRes.stats.tablesFormatted)
+        val table = tableRes.blocks.single() as NoteBlock.Table
+        assertEquals("|x|", table.rows[0][0].joinToString("") { it.text })
+
+        val indented = "\tfirst line\n\tsecond line"
+        val indentedRes = LatexFixer.fixNotebookNote(indented, FixOptions())
+        assertEquals(0, indentedRes.stats.tablesFormatted)
+    }
+
+    @Test
+    fun expandsCommonLatexEnvironmentsAndLabeledArrows() {
+        val input = """\(A \xrightarrow{\text{heat}} B\), \(\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}\), \(\begin{cases} x & x > 0 \\ 0 & x \leq 0 \end{cases}\)"""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions())
+
+        assertTrue(result.plainText.contains("→(heat)"))
+        assertTrue(result.plainText.contains("(1, 2; 3, 4)"))
+        assertTrue(result.plainText.contains("{ x x > 0; 0 x ≤ 0 }"))
+    }
+
+    @Test
+    fun preservesMarkdownLinksWithNumericLabels() {
+        val input = """See [1](https://example.com) for details [2]."""
+        val result = LatexFixer.fixNotebookNote(input, FixOptions(stripCitations = true))
+
+        assertTrue(result.plainText.contains("[1](https://example.com)"))
+        assertFalse(result.plainText.contains("[2]"))
+        assertEquals(1, result.stats.citationsRemoved)
     }
 }

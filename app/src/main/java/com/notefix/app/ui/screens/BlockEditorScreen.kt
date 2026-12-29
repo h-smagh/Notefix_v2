@@ -571,24 +571,22 @@ fun BlockEditorScreen(
         }
     }
 
-    // Intercept back press for expanded title, drag-insert, inline editing, quick-insert bar, or Select mode
-    BackHandler(enabled = isTitleExpanded) {
-        collapseTitleEditor()
-    }
-    BackHandler(enabled = !isTitleExpanded && draggingNewKind != null) {
-        clearNewBlockDrag()
-    }
-    BackHandler(enabled = !isTitleExpanded && draggingNewKind == null && editingItemId != null) {
-        commitActiveEditAndClose()
-    }
-    BackHandler(enabled = !isTitleExpanded && showOutline) {
-        showOutline = false
-    }
-    BackHandler(enabled = !isTitleExpanded && !showOutline && draggingNewKind == null && editingItemId == null && showHeaderQuickPicker) {
-        dismissQuickPickers()
-    }
-    BackHandler(enabled = !isTitleExpanded && !showOutline && draggingNewKind == null && editingItemId == null && !showHeaderQuickPicker && selectionMode) {
-        selectionMode = false
+    // Intercept back press with deterministic priority
+    val hasActiveBackAction = isTitleExpanded ||
+        draggingNewKind != null ||
+        editingItemId != null ||
+        showOutline ||
+        showHeaderQuickPicker ||
+        selectionMode
+    BackHandler(enabled = hasActiveBackAction) {
+        when {
+            isTitleExpanded -> collapseTitleEditor()
+            draggingNewKind != null -> clearNewBlockDrag()
+            editingItemId != null -> commitActiveEditAndClose()
+            showOutline -> showOutline = false
+            showHeaderQuickPicker -> dismissQuickPickers()
+            selectionMode -> selectionMode = false
+        }
     }
 
     val availableKinds = remember(items) {
@@ -771,10 +769,11 @@ fun BlockEditorScreen(
                         IconButton(
                             onClick = {
                                 commitActiveEditAndClose()
-                                if (selectionMode) {
-                                    selectionMode = false
-                                } else {
-                                    onBack()
+                                when {
+                                    showOutline -> showOutline = false
+                                    showHeaderQuickPicker -> dismissQuickPickers()
+                                    selectionMode -> selectionMode = false
+                                    else -> onBack()
                                 }
                             },
                             modifier = Modifier.testTag("editor_back_button"),
@@ -2138,6 +2137,7 @@ private fun EditableBlockCard(
                             )
                         }
                         Surface(
+                            enabled = activeDraft.canSave,
                             onClick = {
                                 val targetKind = activeDraft.kind
                                 val blocks = activeDraft.buildResultBlocks()
@@ -2147,8 +2147,6 @@ private fun EditableBlockCard(
                                     )
                                 if (hasContent) {
                                     onCommitEdit(targetKind, blocks)
-                                } else {
-                                    onCancelEdit()
                                 }
                             },
                             shape = RoundedCornerShape(8.dp),

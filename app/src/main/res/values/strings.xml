@@ -39,6 +39,15 @@
     <string name="source_markdown_label">Markdown</string>
     <string name="save_note_cd">Save fixed note to file</string>
     <string name="share_note_cd">Share fixed note</string>
+    <string name="save_to_notes_label">Save</string>
+    <string name="save_to_notes_cd">Save fixed note to personal notes</string>
+    <string name="action_try_sample">Try sample</string>
+    <string name="process_text_label">Fix with NoteFix v2</string>
+    <string name="snackbar_saved_to_notes">Saved to Notes</string>
+    <string name="snackbar_share_failed">Could not open share sheet</string>
+    <string name="snackbar_note_restored">Note restored</string>
+    <string name="snackbar_pasted_note">Pasted from clipboard</string>
+    <string name="snackbar_cleared_input">Input cleared</string>
     <string name="toggle_light_mode_cd">Switch to light mode</string>
     <string name="toggle_dark_mode_cd">Switch to dark mode</string>
 

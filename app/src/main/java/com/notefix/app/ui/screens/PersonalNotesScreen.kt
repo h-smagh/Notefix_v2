@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,7 +117,20 @@ fun PersonalNotesScreen(
     val activeFolder = selectedFolder?.takeIf { sel ->
         existingFolders.any { it.equals(sel, ignoreCase = true) }
     }
+    LaunchedEffect(activeFolder, selectedFolder) {
+        if (selectedFolder != null && activeFolder == null) {
+            selectedFolder = null
+        }
+    }
 
+    val folderCounts = remember(notes) {
+        buildMap<String, Int> {
+            notes.forEach { note ->
+                val key = note.folder.trim().lowercase()
+                if (key.isNotEmpty()) put(key, (get(key) ?: 0) + 1)
+            }
+        }
+    }
     val pinnedCount = remember(notes) { notes.count { it.pinned } }
     val filteredNotes = remember(notes, query, filter, activeFolder) {
         val q = query.trim().lowercase()
@@ -272,7 +286,7 @@ fun PersonalNotesScreen(
                                 testTag = "notes_filter_pinned",
                             )
                             existingFolders.forEach { folderName ->
-                                val count = notes.count { it.folder.equals(folderName, ignoreCase = true) }
+                                val count = folderCounts[folderName.lowercase()] ?: 0
                                 val isSelected = activeFolder?.equals(folderName, ignoreCase = true) == true
                                 NotesFilterPill(
                                     label = "$folderName ($count)",
@@ -508,12 +522,15 @@ private fun PersonalNoteCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val displayTitle = note.title.trim().ifEmpty { stringResource(R.string.notes_untitled) }
-    val snippet = note.content.trim().replace(Regex("\\s+"), " ")
+    val snippet = remember(note.content) {
+        note.content.trim().replace(NOTE_SNIPPET_WS_REGEX, " ")
+    }
     val timeLabel = formatRelativeTime(note.updatedAt)
-    val wordsLabel = if (note.wordCount == 1) {
+    val wordCount = remember(note.title, note.content) { note.wordCount }
+    val wordsLabel = if (wordCount == 1) {
         stringResource(R.string.notes_words_single)
     } else {
-        stringResource(R.string.notes_words_plural, note.wordCount)
+        stringResource(R.string.notes_words_plural, wordCount)
     }
 
     Surface(
@@ -834,6 +851,8 @@ private fun NotesEmptyState(
         }
     }
 }
+
+private val NOTE_SNIPPET_WS_REGEX = Regex("\\s+")
 
 @Composable
 internal fun formatRelativeTime(timestampMs: Long): String {

@@ -1,6 +1,7 @@
 package com.notefix.app.data
 
 import android.content.Context
+import androidx.core.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -22,17 +23,28 @@ data class PersonalNote(
         get() {
             val combined = "$title $content".trim()
             if (combined.isEmpty()) return 0
-            return combined.split(Regex("\\s+")).count { it.isNotBlank() }
+            return combined.split(WORD_SPLIT_REGEX).count { it.isNotBlank() }
         }
+
+    companion object {
+        private val WORD_SPLIT_REGEX = Regex("\\s+")
+    }
 }
 
 class PersonalNotesStore(context: Context) {
     private val file = File(context.filesDir, FILE_NAME)
+    private val atomicFile = AtomicFile(file)
+    private val ioLock = Any()
 
-    fun loadNotes(): List<PersonalNote> {
+    @Volatile
+    var lastLoadError: String? = null
+        private set
+
+    fun loadNotes(): List<PersonalNote> = synchronized(ioLock) {
+        lastLoadError = null
         if (!file.exists()) return emptyList()
         return try {
-            val raw = file.readText(Charsets.UTF_8)
+            val raw = atomicFile.readFully().toString(Charsets.UTF_8)
             if (raw.isBlank()) return emptyList()
             val array = JSONArray(raw)
             val result = ArrayList<PersonalNote>(array.length())
@@ -58,13 +70,22 @@ class PersonalNotesStore(context: Context) {
                 )
             }
             sortNotes(result)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // Preserve the unreadable file as a timestamped backup so data is never silently lost
+            runCatching {
+                val backup = File(file.parentFile, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
+                if (file.exists() && file.length() > 0L) {
+                    file.copyTo(backup, overwrite = true)
+                }
+            }
+            lastLoadError = e.message ?: "Could not read saved notes."
             emptyList()
         }
     }
 
-    fun saveNotes(notes: List<PersonalNote>) {
-        try {
+    fun saveNotes(notes: List<PersonalNote>): Boolean = synchronized(ioLock) {
+        var stream: java.io.FileOutputStream? = null
+        return try {
             val array = JSONArray()
             notes.forEach { note ->
                 val obj = JSONObject()
@@ -77,14 +98,17 @@ class PersonalNotesStore(context: Context) {
                     .put(KEY_UPDATED_AT, note.updatedAt)
                 array.put(obj)
             }
-            val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(array.toString(), Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(array.toString(), Charsets.UTF_8)
-                tmp.delete()
-            }
+            val bytes = array.toString().toByteArray(Charsets.UTF_8)
+            stream = atomicFile.startWrite()
+            stream.write(bytes)
+            stream.flush()
+            atomicFile.finishWrite(stream)
+            true
         } catch (_: Exception) {
-            // Keep UI responsive even if storage write fails transiently
+            if (stream != null) {
+                atomicFile.failWrite(stream)
+            }
+            false
         }
     }
 

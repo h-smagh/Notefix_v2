@@ -228,6 +228,16 @@ object NoteExporter {
         )
     }
 
+    @Volatile
+    private var cachedFonts: Fonts? = null
+
+    private fun fontsFor(context: Context): Fonts {
+        cachedFonts?.let { return it }
+        return synchronized(this) {
+            cachedFonts ?: Fonts(context.applicationContext).also { cachedFonts = it }
+        }
+    }
+
     private class Fonts(context: Context) {
         val sans: Typeface = ResourcesCompat.getFont(context, R.font.inter) ?: Typeface.SANS_SERIF
         val geometric: Typeface = ResourcesCompat.getFont(context, R.font.outfit) ?: Typeface.SANS_SERIF
@@ -578,7 +588,7 @@ object NoteExporter {
         config: ExportConfig,
         outputStream: OutputStream,
     ) {
-        val fonts = Fonts(context)
+        val fonts = fontsFor(context)
         val palette = paletteFor(config.paperStyle)
         val pageWidth = config.pageSize.widthPt
         val pageHeight = config.pageSize.heightPt
@@ -639,7 +649,7 @@ object NoteExporter {
         previewWidthPx: Int = 720,
         counterPrefix: String = "Page",
     ): List<Bitmap> {
-        val fonts = Fonts(context)
+        val fonts = fontsFor(context)
         val palette = paletteFor(config.paperStyle)
         val pageWidthPt = config.pageSize.widthPt.toFloat()
         val pageHeightPt = config.pageSize.heightPt.toFloat()
@@ -704,6 +714,67 @@ object NoteExporter {
         counterPrefix = "Card",
     )
 
+    private fun forEachRenderedPage(
+        context: Context,
+        blocks: List<NoteBlock>,
+        title: String,
+        config: ExportConfig,
+        targetWidth: Int,
+        counterPrefix: String,
+        onlyIndex: Int? = null,
+        onPage: (index: Int, totalPages: Int, bitmap: Bitmap) -> Unit,
+    ) {
+        val fonts = fontsFor(context)
+        val palette = paletteFor(config.paperStyle)
+        val pageWidthPt = config.pageSize.widthPt.toFloat()
+        val pageHeightPt = config.pageSize.heightPt.toFloat()
+        val contentWidthPt = contentWidthForPage(pageWidthPt, palette)
+        val prepared = prepareBlocks(blocks, config.showSourceCitations)
+        val chunks = buildChunks(
+            blocks = prepared,
+            title = title,
+            contentWidth = contentWidthPt,
+            scale = config.textSize.scale,
+            fonts = fonts,
+            fontStyle = config.fontStyle,
+            palette = palette,
+            includeHeader = config.showHeader,
+        )
+        val topY = if (palette.editorialMode) 54f else PDF_MARGIN_TOP
+        val pages = paginateChunks(chunks, topY, pageHeightPt - PDF_MARGIN_BOTTOM)
+        val dateLabel = currentDateLabel()
+        val renderScale = targetWidth / pageWidthPt
+        val targetHeight = max(1, (pageHeightPt * renderScale).toInt())
+        val safeOnly = onlyIndex?.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+
+        pages.forEachIndexed { index, placedList ->
+            if (safeOnly != null && index != safeOnly) return@forEachIndexed
+            val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.save()
+            canvas.scale(renderScale, renderScale)
+            drawPageChrome(
+                canvas = canvas,
+                pageWidth = pageWidthPt,
+                pageHeight = pageHeightPt,
+                marginH = PDF_MARGIN_H,
+                palette = palette,
+                config = config,
+                fonts = fonts,
+                pageNum = index + 1,
+                totalPages = pages.size,
+                dateLabel = dateLabel,
+                runningTitle = title,
+                counterPrefix = counterPrefix,
+            )
+            for (placed in placedList) {
+                drawChunk(canvas, placed.chunk, PDF_MARGIN_H, placed.y, contentWidthPt, config.textSize.scale)
+            }
+            canvas.restore()
+            onPage(index, pages.size, bitmap)
+        }
+    }
+
     fun exportPngCard(
         context: Context,
         blocks: List<NoteBlock>,
@@ -712,12 +783,20 @@ object NoteExporter {
         cardIndex: Int,
         outputStream: OutputStream,
     ) {
-        val cards = renderPngCardPages(context, blocks, title, config, targetWidth = 1080)
-        try {
-            val safeIndex = cardIndex.coerceIn(0, cards.lastIndex)
-            cards[safeIndex].compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-        } finally {
-            cards.forEach { if (!it.isRecycled) it.recycle() }
+        forEachRenderedPage(
+            context = context,
+            blocks = blocks,
+            title = title,
+            config = config,
+            targetWidth = 1080,
+            counterPrefix = "Card",
+            onlyIndex = cardIndex,
+        ) { _, _, bitmap ->
+            try {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
         }
     }
 
@@ -729,12 +808,18 @@ object NoteExporter {
         baseName: String,
         treeUri: Uri,
     ): Int {
-        val cards = renderPngCardPages(context, blocks, title, config, targetWidth = 1080)
         var saved = 0
-        try {
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-            cards.forEachIndexed { idx, bitmap ->
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        forEachRenderedPage(
+            context = context,
+            blocks = blocks,
+            title = title,
+            config = config,
+            targetWidth = 1080,
+            counterPrefix = "Card",
+        ) { idx, _, bitmap ->
+            try {
                 val padded = String.format(Locale.US, "%02d", idx + 1)
                 val fileName = "$baseName-card-$padded.png"
                 val fileUri = DocumentsContract.createDocument(
@@ -744,14 +829,19 @@ object NoteExporter {
                     fileName,
                 )
                 if (fileUri != null) {
-                    context.contentResolver.openOutputStream(fileUri)?.use { stream ->
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                        saved++
+                    val stream = context.contentResolver.openOutputStream(fileUri)
+                    if (stream != null) {
+                        stream.use {
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                            saved++
+                        }
+                    } else {
+                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, fileUri) }
                     }
                 }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-        } finally {
-            cards.forEach { if (!it.isRecycled) it.recycle() }
         }
         return saved
     }
@@ -763,7 +853,7 @@ object NoteExporter {
         config: ExportConfig,
         targetWidth: Int = IMAGE_WIDTH,
     ): Bitmap {
-        val fonts = Fonts(context)
+        val fonts = fontsFor(context)
         val palette = paletteFor(config.paperStyle)
         val ratio = targetWidth.toFloat() / IMAGE_WIDTH.toFloat()
         val scale = IMAGE_SCALE * config.textSize.scale * ratio
@@ -1423,7 +1513,8 @@ object NoteExporter {
                 ssb.setSpan(CustomTypefaceSpan(fonts.mono), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(BackgroundColorSpan(palette.codeBg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(RelativeSizeSpan(0.9f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else if (span.sup) {
+            }
+            if (span.sup) {
                 ssb.setSpan(SuperscriptSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(RelativeSizeSpan(0.72f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else if (span.sub) {

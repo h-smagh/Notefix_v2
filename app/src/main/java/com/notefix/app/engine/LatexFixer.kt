@@ -12,14 +12,17 @@ object LatexFixer {
     private const val S_I_CLOSE = "\u0001/I\u0002"
     private const val S_BR = "\u0001BR\u0002"
 
-    private val SENTINEL_REGEX = Regex("\u0001(?:(?:/?(?:SUP|SUB|B|I))|BR)\u0002")
+    private val RAW_SENTINEL_CHARS_REGEX = Regex("[\u0001\u0002]")
+    private val SENTINEL_REGEX = Regex("\u0001(?:(?:/?(?:SUP|SUB|B|I|C))|BR)\u0002")
+    private val SENTINEL_SUP_REGEX = Regex("\u0001SUP\u0002([^\u0001]*?)\u0001/SUP\u0002")
+    private val SENTINEL_SUB_REGEX = Regex("\u0001SUB\u0002([^\u0001]*?)\u0001/SUB\u0002")
     private val HTML_BR_REGEX = Regex("[ \\t]*<br\\s*/?>[ \\t]*", RegexOption.IGNORE_CASE)
     private val CMD_REGEX = Regex("^([a-zA-Z]+)")
     private val SINGLE_CMD_REGEX = Regex("^\\\\([a-zA-Z]+|[^a-zA-Z])")
     private val GREEK_NEXT_SINGLE_REGEX = Regex("^[A-Za-z](?:\\b|_|\\^|\\s|$|[^a-zA-Z])")
     private val GREEK_NEXT_STOPWORDS_REGEX = Regex("^(and|or|is|in|of|to|at|as|by|for|vs|if|where)\\b", RegexOption.IGNORE_CASE)
     private val CURRENCY_REGEX = Regex("\\s+(and|to|or|for|in|at|per|on|of|the|with)\\s+", RegexOption.IGNORE_CASE)
-    private val CITATION_REGEX = Regex(" ?\\[\\d+(?:\\s*[,–-]\\s*\\d+)*\\]")
+    private val CITATION_REGEX = Regex(" ?\\[\\d+(?:\\s*[,–-]\\s*\\d+)*\\](?!\\()")
     private val BARE_CMD_REGEX = Regex("\\\\(alpha|beta|gamma|delta|Delta|epsilon|varepsilon|theta|lambda|mu|pi|rho|sigma|Sigma|tau|phi|varphi|chi|psi|omega|Omega|times|pm|mp|div|leq|geq|neq|approx|rightarrow|rightleftharpoons)\\b")
     private val MD_SEP_REGEX = Regex("^\\|?(\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?$")
     private val BLOCK_BRACKET_COLLAPSE = Regex("\\\\\\[([\\s\\S]*?)\\\\\\]")
@@ -27,7 +30,7 @@ object LatexFixer {
     private val BLOCK_BRACKET_LINE = Regex("^\\\\\\[([\\s\\S]+)\\\\\\]$")
     private val BLOCK_DOLLAR_LINE = Regex("^\\$\\$([\\s\\S]+)\\$\\$$")
     private val HEADING_REGEX = Regex("^(#{1,6})\\s+(.+)$")
-    private val HR_REGEX = Regex("^---$")
+    private val HR_REGEX = Regex("^(?:---+|\\*\\*\\*+|___+)$")
     private val OUTER_BOLD_REGEX = Regex("^\\*\\*([^*][\\s\\S]*?)\\*\\*$")
     private val UL_REGEX = Regex("^[-*•◦▪]\\s+(.+)$")
     private val OL_REGEX = Regex("^(\\d+)[.)]\\s+(.+)$")
@@ -37,6 +40,27 @@ object LatexFixer {
     private val INLINE_BOLD_UNDERSCORE_REGEX = Regex("(?<!\\w)__(\\S(?:[^\\n]*?\\S)?)__(?!\\w)")
     private val INLINE_ITALIC_REGEX = Regex("(^|[\\s(\\[\u0002])\\*(\\S(?:[^*\\n]*?\\S)?)\\*(?=[\\s).,;:!?\\]—–\u0001\\-]|$)")
     private val LEADING_WS_REGEX = Regex("^(\\s*)")
+    private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+    private val SPACE_DEGREE_REGEX = Regex("\\s+°")
+    private val OPEN_PAREN_SPACE_REGEX = Regex("\\(\\s+")
+    private val SPACE_CLOSE_PAREN_REGEX = Regex("\\s+\\)")
+    private val OPEN_BRACKET_SPACE_REGEX = Regex("\\[\\s+")
+    private val SPACE_CLOSE_BRACKET_REGEX = Regex("\\s+\\]")
+    private val SPACE_COMMA_REGEX = Regex("\\s+,")
+    private val SPACE_PERIOD_REGEX = Regex("\\s+\\.")
+    private val MATH_SUBTRACTION_REGEX = Regex("(\\d)\\s*-\\s*(\\d)")
+    private val MATH_NEG_PAREN_REGEX = Regex("\\(-\\s*(\\d)")
+    private val SQRT_PARENS_REGEX = Regex("[+\\-−×÷·/\\s]")
+    private val MULTILINE_NEWLINE_WS_REGEX = Regex("\\s*\\n\\s*")
+    private val SPACE_BEFORE_PUNCT_REGEX = Regex(" +([.,;:!?])")
+    private val BROKEN_OPEN_BRACKET_REGEX = Regex("\\\\\\s*\\n\\s*\\[")
+    private val BROKEN_CLOSE_BRACKET_REGEX = Regex("\\\\\\s*\\n\\s*\\]")
+    private val BROKEN_OPEN_PAREN_REGEX = Regex("\\\\\\s*\\n\\s*\\(")
+    private val BROKEN_CLOSE_PAREN_REGEX = Regex("\\\\\\s*\\n\\s*\\)")
+    private val CODE_SENTINEL_REGEX = Regex("\u0001C\u0002([^\u0001]*?)\u0001/C\u0002")
+    private val HTML_CODE_TAG_REGEX = Regex("<code>([\\s\\S]*?)</code>")
+    private val ESCAPED_PIPE_SPLIT_REGEX = Regex("(?<!\\\\)\\|")
+    private val BEGIN_ENV_REGEX = Regex("\\\\begin\\{([a-zA-Z*]+)\\}([\\s\\S]*?)\\\\end\\{\\1\\}")
 
     private class MutableStats {
         var formulasFixed = 0
@@ -240,7 +264,7 @@ object LatexFixer {
                             "4" -> "∜"
                             else -> "${toUnicodeScript(optVal, SymbolMaps.SUPERSCRIPT_MAP) ?: optVal}√"
                         }
-                        val needsParens = inner.length > 1 && Regex("[+\\-×÷·/\\s]").containsMatchIn(inner)
+                        val needsParens = inner.length > 1 && SQRT_PARENS_REGEX.containsMatchIn(inner)
                         out.append(if (needsParens) "$rootPrefix($inner)" else "$rootPrefix$inner")
                         stats.symbolsConverted++
                         continue
@@ -254,6 +278,39 @@ object LatexFixer {
                         continue
                     }
 
+                    if (cmd == "xrightarrow" || cmd == "xleftarrow" || cmd == "xrightleftharpoons") {
+                        val opt = readOptionalBracket(expr, idx)
+                        val body = readGroup(expr, opt.nextIndex)
+                        idx = body.nextIndex
+                        val arrow = when (cmd) {
+                            "xrightarrow" -> "→"
+                            "xleftarrow" -> "←"
+                            else -> "⇌"
+                        }
+                        val label = parse(body.content).trim()
+                        val sub = opt.content?.let { parse(it).trim() }.orEmpty()
+                        if (label.isNotEmpty() || sub.isNotEmpty()) {
+                            out.append(" ").append(arrow)
+                            out.append("(")
+                            if (label.isNotEmpty()) out.append(label)
+                            if (label.isNotEmpty() && sub.isNotEmpty()) out.append(" / ")
+                            if (sub.isNotEmpty()) out.append(sub)
+                            out.append(") ")
+                        } else {
+                            out.append(arrow)
+                        }
+                        stats.symbolsConverted++
+                        continue
+                    }
+
+                    if (cmd == "boxed" || cmd == "cancel" || cmd == "bcancel" || cmd == "xcancel") {
+                        val group = readGroup(expr, idx)
+                        idx = group.nextIndex
+                        val inner = parse(group.content)
+                        out.append(if (cmd == "boxed") "[$inner]" else inner)
+                        continue
+                    }
+
                     if (
                         cmd == "text" || cmd == "textrm" || cmd == "textup" || cmd == "mathrm" ||
                         cmd == "mathsf" || cmd == "texttt" || cmd == "operatorname" || cmd == "mbox"
@@ -264,9 +321,15 @@ object LatexFixer {
                             group.content
                                 .replace("\\&", "&")
                                 .replace("\\%", "%")
+                                .replace("\\$", "$")
+                                .replace("\\#", "#")
+                                .replace("\\{", "{")
+                                .replace("\\}", "}")
                                 .replace("\\_", "_")
+                                .replace("\\textdegree", "°")
                                 .replace("\\degree", "°")
                                 .replace("\\circ", "°")
+                                .replace("\\textmu", "μ")
                                 .replace("\\mu", "μ")
                         )
                         continue
@@ -398,7 +461,7 @@ object LatexFixer {
                     idx = group.nextIndex
                     val inner = parse(group.content).trim()
 
-                    if (isSup && (inner == "°" || (inner == "o" && group.content == "\\circ"))) {
+                    if (isSup && (inner == "°" || ((inner == "o" || inner == "∘") && group.content == "\\circ"))) {
                         out.append('°')
                         stats.symbolsConverted++
                         continue
@@ -440,18 +503,34 @@ object LatexFixer {
             return out.toString()
         }
 
-        var result = parse(raw)
+        val envExpanded = BEGIN_ENV_REGEX.replace(raw) { m ->
+            val env = m.groupValues[1]
+            val body = m.groupValues[2].trim()
+            val rows = body.split("\\\\").map { it.trim() }.filter { it.isNotEmpty() }
+            when (env) {
+                "cases" -> "{ " + rows.joinToString("; ") { r -> r.replace("&", " ") } + " }"
+                "pmatrix" -> "(" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + ")"
+                "bmatrix" -> "[" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + "]"
+                "vmatrix" -> "|" + rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } } + "|"
+                "matrix" -> rows.joinToString("; ") { r -> r.split('&').joinToString(", ") { it.trim() } }
+                "aligned", "align", "align*", "equation", "equation*", "gather", "gather*" ->
+                    rows.joinToString("; ") { r -> r.replace("&", " ") }
+                else -> rows.joinToString("; ") { r -> r.replace("&", " ") }
+            }
+        }
+
+        var result = parse(envExpanded)
         result = result
-            .replace(Regex("\\s+"), " ")
-            .replace(Regex("\\s+°"), "°")
-            .replace(Regex("\\(\\s+"), "(")
-            .replace(Regex("\\s+\\)"), ")")
-            .replace(Regex("\\[\\s+"), "[")
-            .replace(Regex("\\s+\\]"), "]")
-            .replace(Regex("\\s+,"), ",")
-            .replace(Regex("\\s+\\."), ".")
-            .replace(Regex("(\\d)\\s*-\\s*(\\d)")) { "${it.groupValues[1]}–${it.groupValues[2]}" }
-            .replace(Regex("\\(-\\s+(\\d)")) { "(−${it.groupValues[1]}" }
+            .replace(WHITESPACE_RUN_REGEX, " ")
+            .replace(SPACE_DEGREE_REGEX, "°")
+            .replace(OPEN_PAREN_SPACE_REGEX, "(")
+            .replace(SPACE_CLOSE_PAREN_REGEX, ")")
+            .replace(OPEN_BRACKET_SPACE_REGEX, "[")
+            .replace(SPACE_CLOSE_BRACKET_REGEX, "]")
+            .replace(SPACE_COMMA_REGEX, ",")
+            .replace(SPACE_PERIOD_REGEX, ".")
+            .replace(MATH_SUBTRACTION_REGEX) { "${it.groupValues[1]} − ${it.groupValues[2]}" }
+            .replace(MATH_NEG_PAREN_REGEX) { "(−${it.groupValues[1]}" }
             .trim()
         return result
     }
@@ -467,6 +546,17 @@ object LatexFixer {
             .replace(S_I_OPEN, "<em>")
             .replace(S_I_CLOSE, "</em>")
             .replace(S_BR, "<br>")
+
+    private fun convertSentinelScriptsToUnicode(text: String): String {
+        val withSup = SENTINEL_SUP_REGEX.replace(text) { m ->
+            val inner = m.groupValues[1]
+            toUnicodeScript(inner, SymbolMaps.SUPERSCRIPT_MAP) ?: "^($inner)"
+        }
+        return SENTINEL_SUB_REGEX.replace(withSup) { m ->
+            val inner = m.groupValues[1]
+            toUnicodeScript(inner, SymbolMaps.SUBSCRIPT_MAP) ?: "_$inner"
+        }
+    }
 
     private fun stripSentinels(text: String): String = text.replace(SENTINEL_REGEX, "")
 
@@ -489,15 +579,16 @@ object LatexFixer {
 
     private fun normalizeBrokenDelimiters(input: String): String =
         input
+            .replace(RAW_SENTINEL_CHARS_REGEX, "")
             .replace("\r\n", "\n")
             .replace("\\\\(", "\\(")
             .replace("\\\\)", "\\)")
             .replace("\\\\[", "\\[")
             .replace("\\\\]", "\\]")
-            .replace(Regex("\\\\\\s*\\n\\s*\\[")) { "\\[" }
-            .replace(Regex("\\\\\\s*\\n\\s*\\]")) { "\\]" }
-            .replace(Regex("\\\\\\s*\\n\\s*\\(")) { "\\(" }
-            .replace(Regex("\\\\\\s*\\n\\s*\\)")) { "\\)" }
+            .replace(BROKEN_OPEN_BRACKET_REGEX, "\\[")
+            .replace(BROKEN_CLOSE_BRACKET_REGEX, "\\]")
+            .replace(BROKEN_OPEN_PAREN_REGEX, "\\(")
+            .replace(BROKEN_CLOSE_PAREN_REGEX, "\\)")
 
     private fun tokenizeMathSegments(line: String): List<Segment> {
         val segments = mutableListOf<Segment>()
@@ -512,6 +603,16 @@ object LatexFixer {
         }
 
         while (i < line.length) {
+            // Preserve inline backtick code spans untouched
+            if (line[i] == '`') {
+                val end = line.indexOf('`', i + 1)
+                if (end != -1) {
+                    buffer.append(line, i, end + 1)
+                    i = end + 1
+                    continue
+                }
+            }
+
             // Block math: \[ ... \]
             if (line[i] == '\\' && i + 1 < line.length && line[i + 1] == '[') {
                 val end = line.indexOf("\\]", i + 2)
@@ -545,27 +646,43 @@ object LatexFixer {
                 }
             }
 
-            // Inline math: $ ... $ with currency guard
-            if (line[i] == '$' && (i == 0 || line[i - 1] != '\\')) {
-                val nextCh = if (i + 1 < line.length) line[i + 1] else null
-                if (nextCh != null && nextCh != ' ' && nextCh != '$') {
-                    var end = i + 1
-                    while (end < line.length) {
-                        if (line[end] == '$' && line[end - 1] != '\\') break
-                        end++
-                    }
-                    if (end < line.length && line[end] == '$') {
-                        val inner = line.substring(i + 1, end)
-                        val prevChar = line[end - 1]
-                        val looksLikeCurrency =
-                            inner.isNotEmpty() &&
-                                inner[0].isDigit() &&
-                                CURRENCY_REGEX.containsMatchIn(inner)
-                        if (prevChar != ' ' && !looksLikeCurrency && !inner.contains('\n')) {
-                            flushBuffer()
-                            segments.add(Segment("inline-math", inner))
-                            i = end + 1
-                            continue
+            // Inline math: $ ... $ with currency guard and even-backslash escape check
+            if (line[i] == '$') {
+                var backslashes = 0
+                var k = i - 1
+                while (k >= 0 && line[k] == '\\') {
+                    backslashes++
+                    k--
+                }
+                if (backslashes % 2 == 0) {
+                    val nextCh = if (i + 1 < line.length) line[i + 1] else null
+                    if (nextCh != null && nextCh != ' ' && nextCh != '$') {
+                        var end = i + 1
+                        while (end < line.length) {
+                            if (line[end] == '$') {
+                                var endBs = 0
+                                var ek = end - 1
+                                while (ek >= 0 && line[ek] == '\\') {
+                                    endBs++
+                                    ek--
+                                }
+                                if (endBs % 2 == 0) break
+                            }
+                            end++
+                        }
+                        if (end < line.length && line[end] == '$') {
+                            val inner = line.substring(i + 1, end)
+                            val prevChar = line[end - 1]
+                            val looksLikeCurrency =
+                                inner.isNotEmpty() &&
+                                    inner[0].isDigit() &&
+                                    CURRENCY_REGEX.containsMatchIn(inner)
+                            if (prevChar != ' ' && !looksLikeCurrency && !inner.contains('\n')) {
+                                flushBuffer()
+                                segments.add(Segment("inline-math", inner))
+                                i = end + 1
+                                continue
+                            }
                         }
                     }
                 }
@@ -579,29 +696,71 @@ object LatexFixer {
         return segments
     }
 
+    private fun stripCitationMarkersOutsideCode(text: String, stats: MutableStats): String {
+        val matches = INLINE_CODE_REGEX.findAll(text).toList()
+        if (matches.isEmpty()) return stripCitationMarkers(text, stats)
+        val sb = StringBuilder()
+        var cursor = 0
+        for (match in matches) {
+            sb.append(stripCitationMarkers(text.substring(cursor, match.range.first), stats))
+            sb.append(match.value)
+            cursor = match.range.last + 1
+        }
+        if (cursor < text.length) {
+            sb.append(stripCitationMarkers(text.substring(cursor), stats))
+        }
+        return sb.toString()
+    }
+
     private fun stripCitationMarkers(text: String, stats: MutableStats): String =
         CITATION_REGEX.replace(text) {
             stats.citationsRemoved++
             ""
         }
 
-    private fun formatInlineMarkdownToHtml(text: String): String {
-        var escaped = escapeHtml(text)
-        escaped = INLINE_CODE_REGEX.replace(escaped) { "<code>${it.groupValues[1]}</code>" }
-        escaped = INLINE_BOLD_ITALIC_REGEX.replace(escaped) { "<strong><em>${it.groupValues[1]}</em></strong>" }
-        escaped = INLINE_BOLD_REGEX.replace(escaped) { "<strong>${it.groupValues[1]}</strong>" }
-        escaped = INLINE_BOLD_UNDERSCORE_REGEX.replace(escaped) { "<strong>${it.groupValues[1]}</strong>" }
-        escaped = INLINE_ITALIC_REGEX.replace(escaped) { "${it.groupValues[1]}<em>${it.groupValues[2]}</em>" }
-        return materializeSentinelsToHtml(escaped)
+    private fun applyOutsideCode(text: String, codeRegex: Regex, transform: (String) -> String): String {
+        val matches = codeRegex.findAll(text).toList()
+        if (matches.isEmpty()) return transform(text)
+        val sb = StringBuilder()
+        var cursor = 0
+        for (match in matches) {
+            if (match.range.first > cursor) {
+                sb.append(transform(text.substring(cursor, match.range.first)))
+            }
+            sb.append(match.value)
+            cursor = match.range.last + 1
+        }
+        if (cursor < text.length) {
+            sb.append(transform(text.substring(cursor)))
+        }
+        return sb.toString()
     }
 
-    private fun formatInlineMarkdownToPlain(text: String): String =
-        stripSentinels(text.replace(S_BR, "\n"))
-            .replace(INLINE_BOLD_ITALIC_REGEX) { it.groupValues[1] }
-            .replace(INLINE_BOLD_REGEX) { it.groupValues[1] }
-            .replace(INLINE_BOLD_UNDERSCORE_REGEX) { it.groupValues[1] }
-            .replace(INLINE_ITALIC_REGEX) { "${it.groupValues[1]}${it.groupValues[2]}" }
-            .replace(INLINE_CODE_REGEX) { it.groupValues[1] }
+    private fun formatInlineMarkdownToHtml(text: String): String {
+        val escaped = escapeHtml(text)
+        val withCode = INLINE_CODE_REGEX.replace(escaped) { "<code>${it.groupValues[1]}</code>" }
+        val styled = applyOutsideCode(withCode, HTML_CODE_TAG_REGEX) { chunk ->
+            chunk
+                .replace(INLINE_BOLD_ITALIC_REGEX) { "<strong><em>${it.groupValues[1]}</em></strong>" }
+                .replace(INLINE_BOLD_REGEX) { "<strong>${it.groupValues[1]}</strong>" }
+                .replace(INLINE_BOLD_UNDERSCORE_REGEX) { "<strong>${it.groupValues[1]}</strong>" }
+                .replace(INLINE_ITALIC_REGEX) { "${it.groupValues[1]}<em>${it.groupValues[2]}</em>" }
+        }
+        return materializeSentinelsToHtml(styled)
+    }
+
+    private fun formatInlineMarkdownToPlain(text: String): String {
+        val withScripts = convertSentinelScriptsToUnicode(text.replace(S_BR, "\n"))
+        val clean = stripSentinels(withScripts)
+        val unstyled = applyOutsideCode(clean, INLINE_CODE_REGEX) { chunk ->
+            chunk
+                .replace(INLINE_BOLD_ITALIC_REGEX) { it.groupValues[1] }
+                .replace(INLINE_BOLD_REGEX) { it.groupValues[1] }
+                .replace(INLINE_BOLD_UNDERSCORE_REGEX) { it.groupValues[1] }
+                .replace(INLINE_ITALIC_REGEX) { "${it.groupValues[1]}${it.groupValues[2]}" }
+        }
+        return INLINE_CODE_REGEX.replace(unstyled) { it.groupValues[1] }
+    }
 
     private fun formatInlineMarkdownToTableMd(text: String): String =
         formatInlineMarkdownToPlain(text).replace("\n", "<br>")
@@ -634,13 +793,15 @@ object LatexFixer {
             }
         }
 
-        // Convert markdown ***, **, __, *, ` to sentinel-friendly pass first
-        var s = text
-        s = INLINE_CODE_REGEX.replace(s) { "\u0001C\u0002${it.groupValues[1]}\u0001/C\u0002" }
-        s = INLINE_BOLD_ITALIC_REGEX.replace(s) { "$S_B_OPEN$S_I_OPEN${it.groupValues[1]}$S_I_CLOSE$S_B_CLOSE" }
-        s = INLINE_BOLD_REGEX.replace(s) { "$S_B_OPEN${it.groupValues[1]}$S_B_CLOSE" }
-        s = INLINE_BOLD_UNDERSCORE_REGEX.replace(s) { "$S_B_OPEN${it.groupValues[1]}$S_B_CLOSE" }
-        s = INLINE_ITALIC_REGEX.replace(s) { "${it.groupValues[1]}$S_I_OPEN${it.groupValues[2]}$S_I_CLOSE" }
+        // Wrap code spans first, then apply bold/italic only outside code spans
+        val withCode = INLINE_CODE_REGEX.replace(text) { "\u0001C\u0002${it.groupValues[1]}\u0001/C\u0002" }
+        val s = applyOutsideCode(withCode, CODE_SENTINEL_REGEX) { chunk ->
+            chunk
+                .replace(INLINE_BOLD_ITALIC_REGEX) { "$S_B_OPEN$S_I_OPEN${it.groupValues[1]}$S_I_CLOSE$S_B_CLOSE" }
+                .replace(INLINE_BOLD_REGEX) { "$S_B_OPEN${it.groupValues[1]}$S_B_CLOSE" }
+                .replace(INLINE_BOLD_UNDERSCORE_REGEX) { "$S_B_OPEN${it.groupValues[1]}$S_B_CLOSE" }
+                .replace(INLINE_ITALIC_REGEX) { "${it.groupValues[1]}$S_I_OPEN${it.groupValues[2]}$S_I_CLOSE" }
+        }
 
         var code = false
         var idx = 0
@@ -673,8 +834,10 @@ object LatexFixer {
     private fun splitMarkdownRow(line: String): List<String> {
         var trimmed = line.trim()
         if (trimmed.startsWith('|')) trimmed = trimmed.substring(1)
-        if (trimmed.endsWith('|')) trimmed = trimmed.substring(0, trimmed.length - 1)
-        return trimmed.split('|').map { it.trim() }
+        if (trimmed.endsWith('|') && !trimmed.endsWith("\\|")) {
+            trimmed = trimmed.substring(0, trimmed.length - 1)
+        }
+        return trimmed.split(ESCAPED_PIPE_SPLIT_REGEX).map { it.replace("\\|", "|").trim() }
     }
 
     private fun convertInlineText(
@@ -684,16 +847,17 @@ object LatexFixer {
         useHtmlScripts: Boolean,
         useHtmlStyles: Boolean,
     ): String {
-        var working = raw
-        if (options.stripCitations) {
-            working = stripCitationMarkers(working, stats)
-        }
-        val segments = tokenizeMathSegments(working)
+        val segments = tokenizeMathSegments(raw)
         val out = StringBuilder()
 
         for (seg in segments) {
             if (seg.kind == "text") {
-                out.append(replaceHtmlBreaksOutsideCode(seg.value))
+                val withCitations = if (options.stripCitations) {
+                    stripCitationMarkersOutsideCode(seg.value, stats)
+                } else {
+                    seg.value
+                }
+                out.append(replaceHtmlBreaksOutsideCode(withCitations))
             } else {
                 stats.formulasFixed++
                 out.append(convertLatexExpression(seg.value, options, stats, useHtmlScripts, useHtmlStyles))
@@ -716,7 +880,7 @@ object LatexFixer {
         }
 
         if (options.stripCitations) {
-            result = result.replace(Regex(" +([.,;:!?])")) { it.groupValues[1] }
+            result = result.replace(SPACE_BEFORE_PUNCT_REGEX) { it.groupValues[1] }
         }
         return result
     }
@@ -743,10 +907,10 @@ object LatexFixer {
         val normalized = normalizeBrokenDelimiters(input)
         val collapsed = normalized
             .replace(BLOCK_BRACKET_COLLAPSE) { m ->
-                "\n\\[${m.groupValues[1].replace(Regex("\\s*\\n\\s*"), " ").trim()}\\]\n"
+                "\n\\[${m.groupValues[1].replace(MULTILINE_NEWLINE_WS_REGEX, " ").trim()}\\]\n"
             }
             .replace(BLOCK_DOLLAR_COLLAPSE) { m ->
-                "\n$$${m.groupValues[1].replace(Regex("\\s*\\n\\s*"), " ").trim()}$$\n"
+                "\n$$${m.groupValues[1].replace(MULTILINE_NEWLINE_WS_REGEX, " ").trim()}$$\n"
             }
 
         val lines = collapsed.split('\n')
@@ -843,16 +1007,25 @@ object LatexFixer {
                 continue
             }
 
-            // 3. Tab-separated table
+            // 3. Tab-separated table (reject tab-indented single-column lines)
             if (
                 options.formatTables &&
+                !rawLine.startsWith('\t') &&
                 rawLine.contains('\t') &&
+                rawLine.trim().split('\t').size >= 2 &&
                 i + 1 < lines.size &&
-                lines[i + 1].contains('\t')
+                !lines[i + 1].startsWith('\t') &&
+                lines[i + 1].contains('\t') &&
+                lines[i + 1].trim().split('\t').size >= 2
             ) {
                 closeLists()
                 val rawRows = mutableListOf<List<String>>()
-                while (i < lines.size && lines[i].contains('\t')) {
+                while (
+                    i < lines.size &&
+                    !lines[i].startsWith('\t') &&
+                    lines[i].contains('\t') &&
+                    lines[i].trim().split('\t').size >= 2
+                ) {
                     rawRows.add(lines[i].split('\t').map { it.trim() })
                     i++
                 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -136,15 +137,10 @@ fun ExportStudioScreen(
         (config.format == ExportFormat.PNG && config.imageLayout == ExportImageLayout.PAGED_CARDS)
     val counterLabel = if (config.format == ExportFormat.PNG) "Card" else "Page"
 
-    DisposableEffect(Unit) {
-        onDispose {
-            previewPages.forEach { if (!it.isRecycled) it.recycle() }
-            pngPreview?.let { if (!it.isRecycled) it.recycle() }
-        }
-    }
-
     LaunchedEffect(blocks, documentTitle, config) {
         if (config.format == ExportFormat.NOTE) {
+            previewPages = emptyList()
+            pngPreview = null
             isRendering = false
             return@LaunchedEffect
         }
@@ -160,9 +156,7 @@ fun ExportStudioScreen(
                     counterPrefix = counterLabel,
                 )
             }
-            val old = previewPages
             previewPages = rendered
-            old.forEach { if (!it.isRecycled) it.recycle() }
         } else {
             val rendered = withContext(Dispatchers.Default) {
                 NoteExporter.renderPngBitmap(
@@ -173,9 +167,7 @@ fun ExportStudioScreen(
                     targetWidth = 700,
                 )
             }
-            val old = pngPreview
             pngPreview = rendered
-            old?.let { if (!it.isRecycled) it.recycle() }
         }
         isRendering = false
     }
@@ -468,6 +460,16 @@ fun ExportStudioScreen(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .border(1.dp, cs.outline, RoundedCornerShape(10.dp)),
                                         )
+                                        if (isRendering) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(12.dp)
+                                                    .size(20.dp),
+                                                strokeWidth = 2.dp,
+                                                color = cs.primary,
+                                            )
+                                        }
                                     } else {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(28.dp),
@@ -481,7 +483,7 @@ fun ExportStudioScreen(
                                     color = cs.surface,
                                     border = BorderStroke(1.dp, cs.outline),
                                 ) {
-                                    val dims = pngPreview?.let {
+                                    val dims = pngPreview?.takeIf { it.width > 0 }?.let {
                                         val fullH = (it.height.toFloat() * (1200f / it.width.toFloat())).toInt()
                                         "Long PNG  •  1200 × $fullH px"
                                     } ?: "High-Res Long PNG"
@@ -868,7 +870,7 @@ fun ExportStudioScreen(
                                     ExportFormat.NOTE -> onExportNote()
                                 }
                             },
-                            enabled = blocks.isNotEmpty() || config.format == ExportFormat.NOTE,
+                            enabled = if (config.format == ExportFormat.NOTE) noteSourceText.isNotBlank() else blocks.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = cs.primary,
@@ -1214,16 +1216,21 @@ private fun StudioSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(role = Role.Switch, onClick = onToggle)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { onToggle() },
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = cs.onSurface,
+            modifier = Modifier.weight(1f),
         )
         Switch(
             checked = checked,
