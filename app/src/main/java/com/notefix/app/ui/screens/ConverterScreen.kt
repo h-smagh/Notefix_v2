@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,6 +104,7 @@ fun ConverterScreen(
     onOpenEditor: () -> Unit,
     onOpenExportStudio: () -> Unit,
     onSaveToNotes: () -> Unit,
+    onShare: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -137,7 +139,7 @@ fun ConverterScreen(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Calm editorial Hero intro
@@ -287,15 +289,7 @@ fun ConverterScreen(
                     onOpenEditor = onOpenEditor,
                     onOpenExportStudio = onOpenExportStudio,
                     onSaveToNotes = onSaveToNotes,
-                    onPasteFromClipboard = {
-                        val pasted = ClipboardHelper.readPlainText(context)
-                        if (!pasted.isNullOrEmpty()) {
-                            onChangeInput(pasted)
-                            if (!isWide) rawExpanded = false
-                        } else {
-                            onShowMessage(emptyClipboardMsg)
-                        }
-                    },
+                    onShare = onShare,
                     modifier = paneMod,
                 )
             }
@@ -419,28 +413,30 @@ private fun InputEditorPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    Surface(
-                        onClick = onPaste,
-                        shape = RoundedCornerShape(9.dp),
-                        color = cs.surfaceVariant,
-                        modifier = Modifier.testTag("paste_button"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    if (hasContent) {
+                        Surface(
+                            onClick = onPaste,
+                            shape = RoundedCornerShape(9.dp),
+                            color = cs.surfaceVariant,
+                            modifier = Modifier.testTag("paste_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentPaste,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = cs.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.paste_label),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onSurface,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPaste,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = cs.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.paste_label),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurface,
+                                )
+                            }
                         }
                     }
                     IconButton(
@@ -508,7 +504,7 @@ private fun InputEditorPane(
                             onValueChange = onChangeInput,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 128.dp)
+                                .heightIn(min = if (rawInput.isEmpty()) 96.dp else 128.dp)
                                 .onFocusChanged { isFocused = it.isFocused }
                                 .testTag("raw_note_input"),
                             textStyle = TextStyle(
@@ -534,6 +530,36 @@ private fun InputEditorPane(
                             },
                         )
                     }
+                    if (!hasContent) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            horizontalArrangement = Arrangement.Start,
+                        ) {
+                            Button(
+                                onClick = onPaste,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = cs.primary,
+                                    contentColor = cs.onPrimary,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                                modifier = Modifier.testTag("input_paste_cta"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPaste,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Paste from clipboard",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -551,7 +577,7 @@ private fun OutputViewerPane(
     onOpenEditor: () -> Unit,
     onOpenExportStudio: () -> Unit,
     onSaveToNotes: () -> Unit,
-    onPasteFromClipboard: () -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -570,7 +596,7 @@ private fun OutputViewerPane(
         border = BorderStroke(1.dp, cs.outline),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header with segmented switcher + Copy icon
+            // Pane header with segmented switcher + Share & Copy icons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -623,21 +649,36 @@ private fun OutputViewerPane(
                     )
                 }
 
-                IconButton(
-                    onClick = onCopyPlain,
-                    enabled = state.hasContent,
-                    modifier = Modifier.testTag("copy_plain_button"),
-                ) {
-                    Icon(
-                        imageVector = if (plainCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(R.string.copy_plain),
-                        modifier = Modifier.size(18.dp),
-                        tint = when {
-                            plainCopied -> colors.success
-                            state.hasContent -> cs.onSurfaceVariant
-                            else -> colors.textMuted.copy(alpha = 0.35f)
-                        },
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.hasContent) {
+                        IconButton(
+                            onClick = onShare,
+                            modifier = Modifier.testTag("output_share_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.share_note_cd),
+                                modifier = Modifier.size(18.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onCopyPlain,
+                        enabled = state.hasContent,
+                        modifier = Modifier.testTag("copy_plain_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (plainCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = stringResource(R.string.copy_plain),
+                            modifier = Modifier.size(18.dp),
+                            tint = when {
+                                plainCopied -> colors.success
+                                state.hasContent -> cs.onSurfaceVariant
+                                else -> colors.textMuted.copy(alpha = 0.35f)
+                            },
+                        )
+                    }
                 }
             }
 
@@ -729,7 +770,7 @@ private fun OutputViewerPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 220.dp)
+                    .heightIn(min = 200.dp)
                     .padding(16.dp)
                     .testTag("fixed_note_output"),
             ) {
@@ -737,13 +778,13 @@ private fun OutputViewerPane(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 26.dp, horizontal = 12.dp),
+                            .padding(vertical = 28.dp, horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(50.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(cs.surfaceVariant)
                                 .border(1.dp, cs.outline, RoundedCornerShape(14.dp)),
@@ -752,8 +793,8 @@ private fun OutputViewerPane(
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp),
+                                tint = cs.onSurfaceVariant,
                             )
                         }
 
@@ -772,28 +813,6 @@ private fun OutputViewerPane(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted,
                                 textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        Button(
-                            onClick = onPasteFromClipboard,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = cs.primary,
-                                contentColor = cs.onPrimary,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                            modifier = Modifier.testTag("empty_paste_cta"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentPaste,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Paste from clipboard",
-                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }

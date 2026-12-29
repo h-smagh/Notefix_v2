@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
@@ -57,13 +58,12 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -103,6 +103,8 @@ import com.notefix.app.engine.OutputMode
 import com.notefix.app.ui.AppOverlay
 import com.notefix.app.ui.AppTab
 import com.notefix.app.ui.NoteFixViewModel
+import com.notefix.app.ui.components.DockDestination
+import com.notefix.app.ui.components.FloatingDock
 import com.notefix.app.ui.components.ThemeRevealController
 import com.notefix.app.ui.components.ThemeRevealHost
 import com.notefix.app.ui.screens.BlockEditorScreen
@@ -196,15 +198,6 @@ private fun NoteFixApp(
     val colors = LocalNoteFixColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-
-    var copied by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2000)
-            copied = false
-        }
-    }
 
     val savedMsg = stringResource(R.string.snackbar_saved_file)
     val savedPdfMsg = stringResource(R.string.snackbar_saved_pdf)
@@ -394,17 +387,6 @@ private fun NoteFixApp(
         }
     }
 
-    val copyPrimary: () -> Unit = {
-        if (state.hasContent) {
-            val ok = if (state.options.outputMode == OutputMode.MARKDOWN) {
-                ClipboardHelper.copyPlainText(context, state.result.markdown, "NoteFix Markdown")
-            } else {
-                ClipboardHelper.copyRichText(context, state.result.html, state.result.plainText)
-            }
-            if (ok) copied = true
-        }
-    }
-
     if (state.overlay == AppOverlay.EDITOR) {
         val personalDraft = state.activeNoteDraft
         val copiedNoteMsg = stringResource(R.string.snackbar_note_copied)
@@ -572,12 +554,14 @@ private fun NoteFixApp(
             modifier = Modifier.fillMaxSize(),
             containerColor = cs.background,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = if (!useRail) Modifier.padding(bottom = 90.dp) else Modifier,
+                )
+            },
             topBar = {
                 NoteFixTopBar(
-                    copied = copied,
-                    canCopy = state.hasContent,
-                    showCopyAction = state.currentTab != AppTab.NOTES,
                     darkMode = state.darkMode,
                     onToggleDarkMode = { buttonCenter ->
                         revealController.toggleTheme(
@@ -587,22 +571,25 @@ private fun NoteFixApp(
                             onApplyTheme = viewModel::toggleDarkMode,
                         )
                     },
-                    onShare = sharePrimary,
-                    onCopy = copyPrimary,
                     onBrandClick = { viewModel.selectTab(AppTab.CONVERTER) },
                 )
             },
-            bottomBar = {
-                if (!useRail) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(color = cs.outline, thickness = 1.dp)
-                        NavigationBar(
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useRail) {
+                        NavigationRail(
                             containerColor = colors.headerSurface,
-                            tonalElevation = 0.dp,
+                            modifier = Modifier.fillMaxHeight(),
                         ) {
+                            Spacer(modifier = Modifier.height(12.dp))
                             NavItems.forEach { item ->
                                 val selected = state.currentTab == item.tab
-                                NavigationBarItem(
+                                NavigationRailItem(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(item.tab) },
                                     icon = {
@@ -617,144 +604,146 @@ private fun NoteFixApp(
                                             maxLines = 1,
                                         )
                                     },
-                                    colors = NavigationBarItemDefaults.colors(
+                                    colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = cs.onPrimaryContainer,
                                         selectedTextColor = cs.onPrimaryContainer,
                                         indicatorColor = cs.primaryContainer,
                                         unselectedIconColor = cs.onSurfaceVariant,
                                         unselectedTextColor = cs.onSurfaceVariant,
                                     ),
-                                    modifier = Modifier.testTag("nav_${item.tab.name.lowercase()}"),
+                                    modifier = Modifier.testTag("rail_${item.tab.name.lowercase()}"),
                                 )
                             }
                         }
+                        VerticalDivider(color = cs.outline, thickness = 1.dp)
                     }
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (useRail) {
-                    NavigationRail(
-                        containerColor = colors.headerSurface,
-                        modifier = Modifier.fillMaxHeight(),
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(colors.bgTop, colors.bgBottom),
+                                )
+                            ),
                     ) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        NavItems.forEach { item ->
-                            val selected = state.currentTab == item.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(item.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = stringResource(item.labelRes),
+                        Crossfade(
+                            targetState = state.currentTab,
+                            label = "tab_crossfade",
+                        ) { tab ->
+                            when (tab) {
+                                AppTab.CONVERTER -> {
+                                    val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
+                                    val clearedMsg = stringResource(R.string.snackbar_cleared_input)
+                                    ConverterScreen(
+                                        state = state,
+                                        onChangeInput = viewModel::updateInput,
+                                        onClearInput = {
+                                            val previous = state.rawInput
+                                            viewModel.clearInput()
+                                            if (previous.isNotBlank()) {
+                                                showUndoMessage(clearedMsg) {
+                                                    viewModel.updateInput(previous)
+                                                }
+                                            }
+                                        },
+                                        onSelectOutputMode = viewModel::setOutputMode,
+                                        onSelectOutputViewMode = viewModel::setOutputViewMode,
+                                        onOpenEditor = viewModel::openEditor,
+                                        onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
+                                        onSaveToNotes = {
+                                            if (viewModel.saveConverterToPersonalNotes() != null) {
+                                                showMessage(savedToNotesMsg)
+                                            }
+                                        },
+                                        onShare = sharePrimary,
+                                        onShowMessage = showMessage,
                                     )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(item.labelRes),
-                                        maxLines = 1,
+                                }
+
+                                AppTab.NOTES -> {
+                                    val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
+                                    val deletedNoteMsg = stringResource(R.string.snackbar_note_deleted)
+                                    PersonalNotesScreen(
+                                        notes = state.personalNotes,
+                                        onCreateNote = { initialFolder -> viewModel.openNewPersonalNote(initialFolder) },
+                                        onOpenNote = viewModel::openPersonalNote,
+                                        onTogglePin = viewModel::togglePinPersonalNote,
+                                        onUpdateFolder = viewModel::updatePersonalNoteFolder,
+                                        onDeleteNote = { id ->
+                                            val deleted = viewModel.deletePersonalNote(id)
+                                            if (deleted != null) {
+                                                showUndoMessage(deletedNoteMsg) {
+                                                    viewModel.restorePersonalNote(deleted)
+                                                    showMessage(noteRestoredMsg)
+                                                }
+                                            }
+                                        },
+                                        onSendToHome = { note ->
+                                            viewModel.sendPersonalNoteToHome(note.title, note.content)
+                                            showMessage(sentHomeMsg)
+                                        },
+                                        onOpenExportStudio = { note ->
+                                            viewModel.exportPersonalNote(note.title, note.content)
+                                        },
+                                        onShowMessage = showMessage,
                                     )
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = cs.onPrimaryContainer,
-                                    selectedTextColor = cs.onPrimaryContainer,
-                                    indicatorColor = cs.primaryContainer,
-                                    unselectedIconColor = cs.onSurfaceVariant,
-                                    unselectedTextColor = cs.onSurfaceVariant,
-                                ),
-                                modifier = Modifier.testTag("rail_${item.tab.name.lowercase()}"),
-                            )
+                                }
+
+                                AppTab.SETTINGS -> SettingsScreen(
+                                    options = state.options,
+                                    themeTransitionFromCenter = state.themeTransitionFromCenter,
+                                    onChangeOptions = viewModel::updateOptions,
+                                    onToggleTransitionFromCenter = viewModel::setThemeTransitionFromCenter,
+                                    onResetOptions = viewModel::resetOptions,
+                                    onShowMessage = showMessage,
+                                )
+                            }
                         }
                     }
-                    VerticalDivider(color = cs.outline, thickness = 1.dp)
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                colors = listOf(colors.bgTop, colors.bgBottom),
-                            )
+                // Floating magnifying Dock on phones
+                if (!useRail) {
+                    val dockItems = NavItems.map { item ->
+                        DockDestination(
+                            id = item.tab.name.lowercase(),
+                            label = stringResource(item.labelRes),
+                            selectedIcon = item.selectedIcon,
+                            unselectedIcon = item.unselectedIcon,
+                            selected = state.currentTab == item.tab,
+                            onClick = { viewModel.selectTab(item.tab) },
+                        )
+                    }
+                    FloatingDock(
+                        items = dockItems,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+
+                // Plus (+) FAB on bottom right of Home page to create a new note
+                if (state.currentTab == AppTab.CONVERTER) {
+                    FloatingActionButton(
+                        onClick = { viewModel.openNewPersonalNote() },
+                        containerColor = cs.primary,
+                        contentColor = cs.onPrimary,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 3.dp,
+                            pressedElevation = 6.dp,
                         ),
-                ) {
-                    Crossfade(
-                        targetState = state.currentTab,
-                        label = "tab_crossfade",
-                    ) { tab ->
-                        when (tab) {
-                            AppTab.CONVERTER -> {
-                                val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
-                                val clearedMsg = stringResource(R.string.snackbar_cleared_input)
-                                ConverterScreen(
-                                    state = state,
-                                    onChangeInput = viewModel::updateInput,
-                                    onClearInput = {
-                                        val previous = state.rawInput
-                                        viewModel.clearInput()
-                                        if (previous.isNotBlank()) {
-                                            showUndoMessage(clearedMsg) {
-                                                viewModel.updateInput(previous)
-                                            }
-                                        }
-                                    },
-                                    onSelectOutputMode = viewModel::setOutputMode,
-                                    onSelectOutputViewMode = viewModel::setOutputViewMode,
-                                    onOpenEditor = viewModel::openEditor,
-                                    onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
-                                    onSaveToNotes = {
-                                        if (viewModel.saveConverterToPersonalNotes() != null) {
-                                            showMessage(savedToNotesMsg)
-                                        }
-                                    },
-                                    onShowMessage = showMessage,
-                                )
-                            }
-
-                            AppTab.NOTES -> {
-                                val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
-                                val deletedNoteMsg = stringResource(R.string.snackbar_note_deleted)
-                                PersonalNotesScreen(
-                                    notes = state.personalNotes,
-                                    onCreateNote = { initialFolder -> viewModel.openNewPersonalNote(initialFolder) },
-                                    onOpenNote = viewModel::openPersonalNote,
-                                    onTogglePin = viewModel::togglePinPersonalNote,
-                                    onUpdateFolder = viewModel::updatePersonalNoteFolder,
-                                    onDeleteNote = { id ->
-                                        val deleted = viewModel.deletePersonalNote(id)
-                                        if (deleted != null) {
-                                            showUndoMessage(deletedNoteMsg) {
-                                                viewModel.restorePersonalNote(deleted)
-                                                showMessage(noteRestoredMsg)
-                                            }
-                                        }
-                                    },
-                                    onSendToHome = { note ->
-                                        viewModel.sendPersonalNoteToHome(note.title, note.content)
-                                        showMessage(sentHomeMsg)
-                                    },
-                                    onOpenExportStudio = { note ->
-                                        viewModel.exportPersonalNote(note.title, note.content)
-                                    },
-                                    onShowMessage = showMessage,
-                                )
-                            }
-
-                            AppTab.SETTINGS -> SettingsScreen(
-                                options = state.options,
-                                themeTransitionFromCenter = state.themeTransitionFromCenter,
-                                onChangeOptions = viewModel::updateOptions,
-                                onToggleTransitionFromCenter = viewModel::setThemeTransitionFromCenter,
-                                onResetOptions = viewModel::resetOptions,
-                                onShowMessage = showMessage,
-                            )
-                        }
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 18.dp, bottom = if (useRail) 20.dp else 18.dp)
+                            .testTag("home_new_note_fab"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = stringResource(R.string.notes_new),
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                 }
             }
@@ -764,13 +753,8 @@ private fun NoteFixApp(
 
 @Composable
 private fun NoteFixTopBar(
-    copied: Boolean,
-    canCopy: Boolean,
-    showCopyAction: Boolean,
     darkMode: Boolean,
     onToggleDarkMode: (Offset?) -> Unit,
-    onShare: () -> Unit,
-    onCopy: () -> Unit,
     onBrandClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -790,7 +774,7 @@ private fun NoteFixTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
-                    .padding(start = 16.dp, end = 12.dp),
+                    .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -851,95 +835,30 @@ private fun NoteFixTopBar(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                IconButton(
+                    onClick = { onToggleDarkMode(toggleButtonCenter) },
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            toggleButtonCenter = coords.boundsInRoot().center
+                        }
+                        .testTag("theme_toggle_button"),
                 ) {
-                    if (showCopyAction && canCopy) {
-                        IconButton(
-                            onClick = onShare,
-                            modifier = Modifier.testTag("share_fixed_note_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = stringResource(R.string.share_note_cd),
-                                modifier = Modifier.size(20.dp),
-                                tint = cs.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { onToggleDarkMode(toggleButtonCenter) },
-                        modifier = Modifier
-                            .onGloballyPositioned { coords ->
-                                toggleButtonCenter = coords.boundsInRoot().center
-                            }
-                            .testTag("theme_toggle_button"),
-                    ) {
-                        AnimatedContent(
-                            targetState = darkMode,
-                            transitionSpec = {
-                                (fadeIn(tween(180)) + scaleIn(initialScale = 0.7f, animationSpec = tween(220))) togetherWith
-                                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.7f, animationSpec = tween(180)))
-                            },
-                            label = "theme_icon_transition",
-                        ) { isDark ->
-                            Icon(
-                                imageVector = if (isDark) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
-                                contentDescription = stringResource(
-                                    if (isDark) R.string.toggle_light_mode_cd else R.string.toggle_dark_mode_cd
-                                ),
-                                modifier = Modifier.size(20.dp),
-                                tint = cs.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    if (showCopyAction) {
-                        val copyBg by animateColorAsState(
-                            targetValue = when {
-                                copied -> colors.success
-                                canCopy -> cs.primary
-                                else -> cs.primary.copy(alpha = 0.35f)
-                            },
-                            animationSpec = tween(200),
-                            label = "copy_btn_bg",
-                        )
-                        val copyFg by animateColorAsState(
-                            targetValue = when {
-                                copied && darkMode -> Color(0xFF06241B)
-                                copied -> Color.White
-                                else -> cs.onPrimary
-                            },
-                            animationSpec = tween(200),
-                            label = "copy_btn_fg",
-                        )
-                        Button(
-                            onClick = onCopy,
-                            enabled = canCopy,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = copyBg,
-                                contentColor = copyFg,
-                                disabledContainerColor = copyBg,
-                                disabledContentColor = copyFg.copy(alpha = 0.75f),
+                    AnimatedContent(
+                        targetState = darkMode,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.7f, animationSpec = tween(220))) togetherWith
+                                (fadeOut(tween(140)) + scaleOut(targetScale = 0.7f, animationSpec = tween(180)))
+                        },
+                        label = "theme_icon_transition",
+                    ) { isDark ->
+                        Icon(
+                            imageVector = if (isDark) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                            contentDescription = stringResource(
+                                if (isDark) R.string.toggle_light_mode_cd else R.string.toggle_dark_mode_cd
                             ),
-                            modifier = Modifier.testTag("copy_fixed_note_button"),
-                        ) {
-                            Icon(
-                                imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(if (copied) R.string.copied else R.string.copy_short),
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                maxLines = 1,
-                            )
-                        }
+                            modifier = Modifier.size(20.dp),
+                            tint = cs.onSurfaceVariant,
+                        )
                     }
                 }
             }
