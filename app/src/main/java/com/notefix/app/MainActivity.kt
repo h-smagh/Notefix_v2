@@ -691,10 +691,19 @@ private fun NoteFixApp(
                         when (tab) {
                             AppTab.CONVERTER -> {
                                 val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
+                                val clearedMsg = stringResource(R.string.snackbar_cleared_input)
                                 ConverterScreen(
                                     state = state,
                                     onChangeInput = viewModel::updateInput,
-                                    onClearInput = viewModel::clearInput,
+                                    onClearInput = {
+                                        val previous = state.rawInput
+                                        viewModel.clearInput()
+                                        if (previous.isNotBlank()) {
+                                            showUndoMessage(clearedMsg) {
+                                                viewModel.updateInput(previous)
+                                            }
+                                        }
+                                    },
                                     onSelectOutputMode = viewModel::setOutputMode,
                                     onSelectOutputViewMode = viewModel::setOutputViewMode,
                                     onOpenEditor = viewModel::openEditor,

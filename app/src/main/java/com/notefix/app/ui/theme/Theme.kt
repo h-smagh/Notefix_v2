@@ -74,11 +74,11 @@ val LocalNoteFixColors = staticCompositionLocalOf { LightExtraColors }
 
 private val LightColorScheme = lightColorScheme(
     primary = LightAccent,
-    onPrimary = Color.White,
+    onPrimary = Color(0xFFFAF9F7),
     primaryContainer = LightAccentContainer,
     onPrimaryContainer = LightOnAccentContainer,
     secondary = Slate600,
-    onSecondary = Color.White,
+    onSecondary = Color(0xFFFAF9F7),
     background = LightBg,
     onBackground = LightTextPrimary,
     surface = LightSurface,

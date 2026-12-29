@@ -1,10 +1,13 @@
 package com.notefix.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -42,8 +44,9 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Functions
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Button
@@ -61,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +110,7 @@ fun ConverterScreen(
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
     var plainCopied by remember { mutableStateOf(false) }
+    var rawExpanded by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(plainCopied) {
         if (plainCopied) {
@@ -114,7 +119,15 @@ fun ConverterScreen(
         }
     }
 
+    // Automatically re-expand raw editor whenever input is cleared
+    LaunchedEffect(state.hasContent) {
+        if (!state.hasContent) rawExpanded = true
+    }
+
     val emptyClipboardMsg = stringResource(R.string.snackbar_nothing_to_paste)
+    val wordCount = remember(state.rawInput) {
+        if (state.rawInput.isBlank()) 0 else state.rawInput.trim().split(CONVERTER_WORD_REGEX).size
+    }
     val totalFixes = remember(state.result.stats) {
         val s = state.result.stats
         s.formulasFixed + s.greekConverted + s.symbolsConverted + s.tablesFormatted + s.citationsRemoved
@@ -127,49 +140,97 @@ fun ConverterScreen(
             .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Refined Hero intro with status pill
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (state.hasContent && totalFixes > 0) colors.successContainer else colors.accentContainer,
+        // Calm editorial Hero intro
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        imageVector = if (state.hasContent && totalFixes > 0) Icons.Outlined.AutoAwesome else Icons.Outlined.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = if (state.hasContent && totalFixes > 0) colors.success else colors.onAccentContainer,
-                    )
-                    Text(
-                        text = if (state.hasContent && totalFixes > 0) {
-                            "$totalFixes ${if (totalFixes == 1) "fix" else "fixes"} applied"
-                        } else {
-                            "Offline · On-device engine"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = if (state.hasContent && totalFixes > 0) colors.success else colors.onAccentContainer,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = stringResource(R.string.hero_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = cs.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
+                if (state.hasContent && totalFixes > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.successContainer,
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = colors.success,
+                            )
+                            Text(
+                                text = "$totalFixes fixed",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = colors.success,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.hero_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+
+        // Quick-start preset strip when empty so users can test every note type in 1 tap
+        AnimatedVisibility(
+            visible = !state.hasContent,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(R.string.hero_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
+                    text = "TRY A SAMPLE",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
+                        fontSize = 10.5.sp,
+                    ),
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(start = 2.dp),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NotePresets.ALL.forEach { preset ->
+                        Surface(
+                            onClick = { onChangeInput(preset.content) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = cs.surface,
+                            border = BorderStroke(1.dp, cs.outline),
+                            modifier = Modifier.testTag("preset_${preset.id}"),
+                        ) {
+                            Text(
+                                text = preset.shortLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -181,12 +242,17 @@ fun ConverterScreen(
                 InputEditorPane(
                     rawInput = state.rawInput,
                     lineCount = state.lineCount,
+                    wordCount = wordCount,
                     hasContent = state.hasContent,
+                    expanded = if (isWide) true else rawExpanded,
+                    showCollapseToggle = !isWide && state.hasContent,
+                    onToggleExpanded = { rawExpanded = !rawExpanded },
                     onChangeInput = onChangeInput,
                     onPaste = {
                         val pasted = ClipboardHelper.readPlainText(context)
                         if (!pasted.isNullOrEmpty()) {
                             onChangeInput(pasted)
+                            rawExpanded = false
                         } else {
                             onShowMessage(emptyClipboardMsg)
                         }
@@ -221,7 +287,15 @@ fun ConverterScreen(
                     onOpenEditor = onOpenEditor,
                     onOpenExportStudio = onOpenExportStudio,
                     onSaveToNotes = onSaveToNotes,
-                    onTrySample = onChangeInput,
+                    onPasteFromClipboard = {
+                        val pasted = ClipboardHelper.readPlainText(context)
+                        if (!pasted.isNullOrEmpty()) {
+                            onChangeInput(pasted)
+                            if (!isWide) rawExpanded = false
+                        } else {
+                            onShowMessage(emptyClipboardMsg)
+                        }
+                    },
                     modifier = paneMod,
                 )
             }
@@ -238,18 +312,13 @@ fun ConverterScreen(
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     inputPane(Modifier.fillMaxWidth())
                     outputPane(Modifier.fillMaxWidth())
                 }
             }
         }
-
-        // Sleek metric pills stats bar
-        StatsBar(state = state)
-
-        Spacer(modifier = Modifier.height(2.dp))
 
         // Subtle footer
         Text(
@@ -259,7 +328,7 @@ fun ConverterScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 6.dp),
         )
     }
 }
@@ -268,7 +337,11 @@ fun ConverterScreen(
 private fun InputEditorPane(
     rawInput: String,
     lineCount: Int,
+    wordCount: Int,
     hasContent: Boolean,
+    expanded: Boolean,
+    showCollapseToggle: Boolean,
+    onToggleExpanded: () -> Unit,
     onChangeInput: (String) -> Unit,
     onPaste: () -> Unit,
     onClear: () -> Unit,
@@ -280,25 +353,32 @@ private fun InputEditorPane(
     var isFocused by remember { mutableStateOf(false) }
 
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) cs.primary else cs.outline,
+        targetValue = if (isFocused && expanded) cs.primary else cs.outline,
         animationSpec = tween(180),
         label = "input_border",
     )
+
+    val previewSnippet = remember(rawInput) {
+        rawInput.trim().replace(CONVERTER_WORD_REGEX, " ").take(80)
+    }
 
     Surface(
         modifier = modifier,
         shape = shape,
         color = cs.surface,
-        shadowElevation = if (isFocused) 4.dp else 1.dp,
-        border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = if (isFocused && expanded) 2.dp else 0.5.dp,
+        border = BorderStroke(if (isFocused && expanded) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header
+            // Pane header (tappable to expand/collapse when filled on phone)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.headerSurface)
-                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    .then(
+                        if (showCollapseToggle) Modifier.clickable(onClick = onToggleExpanded) else Modifier
+                    )
+                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -307,20 +387,12 @@ private fun InputEditorPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.accentContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Code,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = colors.onAccentContainer,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Code,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = cs.onSurfaceVariant,
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Text(
                             text = stringResource(R.string.raw_note_label),
@@ -331,7 +403,7 @@ private fun InputEditorPane(
                         )
                         if (hasContent) {
                             Text(
-                                text = "$lineCount ${if (lineCount == 1) "line" else "lines"} · ${rawInput.length} chars",
+                                text = "$lineCount ${if (lineCount == 1) "line" else "lines"} · $wordCount ${if (wordCount == 1) "word" else "words"}",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFeatureSettings = "tnum",
                                     fontSize = 10.5.sp,
@@ -345,13 +417,12 @@ private fun InputEditorPane(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     Surface(
                         onClick = onPaste,
                         shape = RoundedCornerShape(9.dp),
                         color = cs.surfaceVariant,
-                        border = BorderStroke(1.dp, cs.outline),
                         modifier = Modifier.testTag("paste_button"),
                     ) {
                         Row(
@@ -381,52 +452,89 @@ private fun InputEditorPane(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = stringResource(R.string.clear_label),
                             modifier = Modifier.size(18.dp),
-                            tint = if (hasContent) cs.onSurfaceVariant else colors.textMuted.copy(alpha = 0.38f),
+                            tint = if (hasContent) cs.onSurfaceVariant else colors.textMuted.copy(alpha = 0.35f),
                         )
+                    }
+                    if (showCollapseToggle) {
+                        IconButton(
+                            onClick = onToggleExpanded,
+                            modifier = Modifier.testTag("toggle_raw_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = if (expanded) "Collapse raw input" else "Expand raw input",
+                                modifier = Modifier.size(20.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-
-            // Monospace editor field
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 200.dp, max = 380.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-            ) {
-                BasicTextField(
-                    value = rawInput,
-                    onValueChange = onChangeInput,
+            if (!expanded && hasContent) {
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                Text(
+                    text = previewSnippet,
+                    style = TextStyle(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.5.sp,
+                        color = colors.textMuted,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 168.dp)
-                        .onFocusChanged { isFocused = it.isFocused }
-                        .testTag("raw_note_input"),
-                    textStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 20.5.sp,
-                        color = colors.textBody,
-                    ),
-                    cursorBrush = SolidColor(cs.primary),
-                    decorationBox = { innerTextField ->
-                        if (rawInput.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.input_placeholder),
-                                style = TextStyle(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 20.5.sp,
-                                    color = colors.textMuted,
-                                ),
-                            )
-                        }
-                        innerTextField()
-                    },
+                        .clickable(onClick = onToggleExpanded)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(150)) + expandVertically(tween(200)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(180)),
+            ) {
+                Column {
+                    HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 340.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    ) {
+                        BasicTextField(
+                            value = rawInput,
+                            onValueChange = onChangeInput,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 128.dp)
+                                .onFocusChanged { isFocused = it.isFocused }
+                                .testTag("raw_note_input"),
+                            textStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.5.sp,
+                                lineHeight = 20.5.sp,
+                                color = colors.textBody,
+                            ),
+                            cursorBrush = SolidColor(cs.primary),
+                            decorationBox = { innerTextField ->
+                                if (rawInput.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.input_placeholder),
+                                        style = TextStyle(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 20.5.sp,
+                                            color = colors.textMuted,
+                                        ),
+                                    )
+                                }
+                                innerTextField()
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -443,7 +551,7 @@ private fun OutputViewerPane(
     onOpenEditor: () -> Unit,
     onOpenExportStudio: () -> Unit,
     onSaveToNotes: () -> Unit,
-    onTrySample: (String) -> Unit,
+    onPasteFromClipboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -458,81 +566,61 @@ private fun OutputViewerPane(
         modifier = modifier,
         shape = shape,
         color = cs.surface,
-        shadowElevation = 1.dp,
+        shadowElevation = 0.5.dp,
         border = BorderStroke(1.dp, cs.outline),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header with icon badge + segmented toggle
+            // Pane header with segmented switcher + Copy icon
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.headerSurface)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cs.surfaceVariant)
+                        .padding(3.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (state.hasContent) colors.successContainer else cs.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = if (state.hasContent) colors.success else colors.textMuted,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(cs.surfaceVariant)
-                            .padding(3.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ViewToggleChip(
-                            label = stringResource(R.string.preview_label),
-                            selected = isPreview,
-                            testTag = "view_preview",
-                            onClick = { onSelectViewMode(OutputViewMode.PREVIEW) },
-                        )
-                        ViewToggleChip(
-                            label = stringResource(R.string.source_plain_label),
-                            selected = isPlain,
-                            testTag = "output_mode_unicode",
-                            onClick = {
-                                onSelectOutputMode(OutputMode.UNICODE)
-                                onSelectViewMode(OutputViewMode.SOURCE)
-                            },
-                        )
-                        ViewToggleChip(
-                            label = stringResource(R.string.source_html_label),
-                            selected = isHtml,
-                            testTag = "output_mode_richtext",
-                            onClick = {
-                                onSelectOutputMode(OutputMode.RICHTEXT)
-                                onSelectViewMode(OutputViewMode.SOURCE)
-                            },
-                        )
-                        ViewToggleChip(
-                            label = stringResource(R.string.output_markdown_short),
-                            selected = isMd,
-                            testTag = "output_mode_markdown",
-                            onClick = {
-                                onSelectOutputMode(OutputMode.MARKDOWN)
-                                onSelectViewMode(OutputViewMode.SOURCE)
-                            },
-                        )
-                    }
+                    ViewToggleChip(
+                        label = stringResource(R.string.preview_label),
+                        selected = isPreview,
+                        testTag = "view_preview",
+                        onClick = { onSelectViewMode(OutputViewMode.PREVIEW) },
+                    )
+                    ViewToggleChip(
+                        label = stringResource(R.string.source_plain_label),
+                        selected = isPlain,
+                        testTag = "output_mode_unicode",
+                        onClick = {
+                            onSelectOutputMode(OutputMode.UNICODE)
+                            onSelectViewMode(OutputViewMode.SOURCE)
+                        },
+                    )
+                    ViewToggleChip(
+                        label = stringResource(R.string.source_html_label),
+                        selected = isHtml,
+                        testTag = "output_mode_richtext",
+                        onClick = {
+                            onSelectOutputMode(OutputMode.RICHTEXT)
+                            onSelectViewMode(OutputViewMode.SOURCE)
+                        },
+                    )
+                    ViewToggleChip(
+                        label = stringResource(R.string.output_markdown_short),
+                        selected = isMd,
+                        testTag = "output_mode_markdown",
+                        onClick = {
+                            onSelectOutputMode(OutputMode.MARKDOWN)
+                            onSelectViewMode(OutputViewMode.SOURCE)
+                        },
+                    )
                 }
 
                 IconButton(
@@ -547,7 +635,7 @@ private fun OutputViewerPane(
                         tint = when {
                             plainCopied -> colors.success
                             state.hasContent -> cs.onSurfaceVariant
-                            else -> colors.textMuted.copy(alpha = 0.38f)
+                            else -> colors.textMuted.copy(alpha = 0.35f)
                         },
                     )
                 }
@@ -559,58 +647,58 @@ private fun OutputViewerPane(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.headerSurface.copy(alpha = 0.55f))
+                        .background(colors.headerSurface.copy(alpha = 0.6f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
+                    Button(
                         onClick = onOpenEditor,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, cs.outline),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cs.primary,
+                            contentColor = cs.onPrimary,
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 42.dp)
                             .testTag("open_editor_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.EditNote,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
-                            tint = cs.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.action_edit_blocks),
                             style = MaterialTheme.typography.labelLarge,
-                            color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Button(
+                    OutlinedButton(
                         onClick = onOpenExportStudio,
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentContainer,
-                            contentColor = colors.onAccentContainer,
-                        ),
+                        border = BorderStroke(1.dp, cs.outline),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 42.dp)
                             .testTag("open_export_studio_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Palette,
                             contentDescription = null,
                             modifier = Modifier.size(17.dp),
+                            tint = cs.onSurface,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.action_export_studio),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -621,7 +709,7 @@ private fun OutputViewerPane(
                         color = cs.surface,
                         border = BorderStroke(1.dp, cs.outline),
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("save_to_notes_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -629,7 +717,7 @@ private fun OutputViewerPane(
                                 imageVector = Icons.Outlined.BookmarkAdd,
                                 contentDescription = stringResource(R.string.save_to_notes_cd),
                                 modifier = Modifier.size(19.dp),
-                                tint = cs.primary,
+                                tint = cs.onSurface,
                             )
                         }
                     }
@@ -641,7 +729,7 @@ private fun OutputViewerPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp)
+                    .heightIn(min = 220.dp)
                     .padding(16.dp)
                     .testTag("fixed_note_output"),
             ) {
@@ -649,22 +737,23 @@ private fun OutputViewerPane(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 8.dp),
+                            .padding(vertical = 26.dp, horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .background(colors.accentContainer),
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cs.surfaceVariant)
+                                .border(1.dp, cs.outline, RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
-                                modifier = Modifier.size(26.dp),
-                                tint = colors.onAccentContainer,
+                                modifier = Modifier.size(24.dp),
+                                tint = cs.onSurface,
                             )
                         }
 
@@ -686,38 +775,24 @@ private fun OutputViewerPane(
                             )
                         }
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            CapabilityChip(icon = Icons.Outlined.Functions, label = "LaTeX")
-                            CapabilityChip(icon = Icons.Outlined.TableChart, label = "Tables")
-                            CapabilityChip(icon = Icons.Outlined.CleaningServices, label = "Citations")
-                        }
-
                         Button(
-                            onClick = {
-                                val sample = NotePresets.ALL.firstOrNull()?.content
-                                if (!sample.isNullOrBlank()) {
-                                    onTrySample(sample)
-                                }
-                            },
+                            onClick = onPasteFromClipboard,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentContainer,
-                                contentColor = colors.onAccentContainer,
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary,
                             ),
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                            modifier = Modifier.testTag("try_sample_button"),
+                            modifier = Modifier.testTag("empty_paste_cta"),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
+                                imageVector = Icons.Outlined.ContentPaste,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.action_try_sample),
+                                text = "Paste from clipboard",
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -752,38 +827,12 @@ private fun OutputViewerPane(
                     }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun CapabilityChip(
-    icon: ImageVector,
-    label: String,
-) {
-    val cs = MaterialTheme.colorScheme
-    val colors = LocalNoteFixColors.current
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = cs.surfaceVariant.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, colors.borderSubtle),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint = colors.textMuted,
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = cs.onSurfaceVariant,
-            )
+            // Clean inline stats footer docked inside the output card
+            if (state.hasContent) {
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                StatsFooter(state = state)
+            }
         }
     }
 }
@@ -807,7 +856,7 @@ private fun ViewToggleChip(
                 if (selected) Modifier.border(0.75.dp, cs.outline, activeShape) else Modifier
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
@@ -824,7 +873,7 @@ private fun ViewToggleChip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StatsBar(state: NoteFixUiState) {
+private fun StatsFooter(state: NoteFixUiState) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
     val stats = state.result.stats
@@ -854,8 +903,14 @@ private fun StatsBar(state: NoteFixUiState) {
         OutputMode.MARKDOWN -> stringResource(R.string.hint_markdown)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.hasContent && chips.isNotEmpty()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.headerSurface)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (chips.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -867,15 +922,15 @@ private fun StatsBar(state: NoteFixUiState) {
                         border = BorderStroke(1.dp, cs.outline),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = cs.primary,
+                                modifier = Modifier.size(12.dp),
+                                tint = cs.onSurfaceVariant,
                             )
                             Text(
                                 text = "$count $label",
@@ -889,17 +944,13 @@ private fun StatsBar(state: NoteFixUiState) {
                     }
                 }
             }
-            Text(
-                text = modeHint,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-            )
-        } else {
-            Text(
-                text = if (state.hasContent) stringResource(R.string.stats_no_latex) else stringResource(R.string.stats_local_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-            )
         }
+        Text(
+            text = if (chips.isNotEmpty()) modeHint else stringResource(R.string.stats_no_latex),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted,
+        )
     }
 }
+
+private val CONVERTER_WORD_REGEX = Regex("\\s+")
