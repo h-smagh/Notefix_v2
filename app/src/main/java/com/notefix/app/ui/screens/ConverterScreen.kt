@@ -1,0 +1,660 @@
+package com.notefix.app.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.notefix.app.R
+import com.notefix.app.data.ClipboardHelper
+import com.notefix.app.engine.OutputMode
+import com.notefix.app.ui.NoteFixUiState
+import com.notefix.app.ui.OutputViewMode
+import com.notefix.app.ui.components.NotePreview
+import com.notefix.app.ui.theme.JetBrainsMonoFamily
+import com.notefix.app.ui.theme.LocalNoteFixColors
+import kotlinx.coroutines.delay
+
+@Composable
+fun ConverterScreen(
+    state: NoteFixUiState,
+    onChangeInput: (String) -> Unit,
+    onClearInput: () -> Unit,
+    onSelectOutputMode: (OutputMode) -> Unit,
+    onSelectOutputViewMode: (OutputViewMode) -> Unit,
+    onOpenEditor: () -> Unit,
+    onOpenExportStudio: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val colors = LocalNoteFixColors.current
+    var plainCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(plainCopied) {
+        if (plainCopied) {
+            delay(1800)
+            plainCopied = false
+        }
+    }
+
+    val emptyClipboardMsg = stringResource(R.string.snackbar_nothing_to_paste)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Hero intro
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.hero_title),
+                style = MaterialTheme.typography.headlineMedium,
+                color = cs.onBackground,
+            )
+            Text(
+                text = stringResource(R.string.hero_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+
+        HorizontalDivider(color = cs.outline, thickness = 1.dp)
+
+        // Responsive workspace: stacked on Compact, 2-column side-by-side on Medium/Expanded
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 760.dp
+
+            val inputPane: @Composable (Modifier) -> Unit = { paneMod ->
+                InputEditorPane(
+                    rawInput = state.rawInput,
+                    lineCount = state.lineCount,
+                    hasContent = state.hasContent,
+                    onChangeInput = onChangeInput,
+                    onPaste = {
+                        val pasted = ClipboardHelper.readPlainText(context)
+                        if (!pasted.isNullOrEmpty()) {
+                            onChangeInput(pasted)
+                        } else {
+                            onShowMessage(emptyClipboardMsg)
+                        }
+                    },
+                    onClear = onClearInput,
+                    modifier = paneMod,
+                )
+            }
+
+            val outputPane: @Composable (Modifier) -> Unit = { paneMod ->
+                OutputViewerPane(
+                    state = state,
+                    plainCopied = plainCopied,
+                    onSelectViewMode = onSelectOutputViewMode,
+                    onSelectOutputMode = onSelectOutputMode,
+                    onCopyPlain = {
+                        val text = when {
+                            state.outputViewMode == OutputViewMode.SOURCE && state.options.outputMode == OutputMode.RICHTEXT -> {
+                                state.result.html
+                            }
+                            state.options.outputMode == OutputMode.MARKDOWN -> {
+                                state.result.markdown
+                            }
+                            else -> {
+                                state.result.plainText
+                            }
+                        }
+                        if (ClipboardHelper.copyPlainText(context, text, "NoteFix Note")) {
+                            plainCopied = true
+                        }
+                    },
+                    onOpenEditor = onOpenEditor,
+                    onOpenExportStudio = onOpenExportStudio,
+                    modifier = paneMod,
+                )
+            }
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    inputPane(Modifier.weight(1f))
+                    outputPane(Modifier.weight(1f))
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    inputPane(Modifier.fillMaxWidth())
+                    outputPane(Modifier.fillMaxWidth())
+                }
+            }
+        }
+
+        // Quiet unboxed live stats bar
+        StatsBar(state = state)
+
+        HorizontalDivider(color = cs.outline, thickness = 1.dp, modifier = Modifier.padding(top = 6.dp))
+
+        // Footer
+        Text(
+            text = stringResource(R.string.footer_privacy),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun InputEditorPane(
+    rawInput: String,
+    lineCount: Int,
+    hasContent: Boolean,
+    onChangeInput: (String) -> Unit,
+    onPaste: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val colors = LocalNoteFixColors.current
+    val shape = RoundedCornerShape(12.dp)
+
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outline),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Pane header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.headerSurface)
+                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.raw_note_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (hasContent) {
+                        Text(
+                            text = "· $lineCount ${if (lineCount == 1) "line" else "lines"}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colors.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onPaste,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("paste_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentPaste,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = cs.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.paste_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onClear,
+                        enabled = hasContent,
+                        modifier = Modifier.testTag("clear_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.clear_label),
+                            modifier = Modifier.size(18.dp),
+                            tint = if (hasContent) cs.onSurfaceVariant else colors.textMuted.copy(alpha = 0.4f),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = cs.outline, thickness = 1.dp)
+
+            // Monospace editor field
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 210.dp, max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+            ) {
+                BasicTextField(
+                    value = rawInput,
+                    onValueChange = onChangeInput,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp)
+                        .testTag("raw_note_input"),
+                    textStyle = TextStyle(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 12.5.sp,
+                        lineHeight = 20.sp,
+                        color = colors.textBody,
+                    ),
+                    cursorBrush = SolidColor(cs.primary),
+                    decorationBox = { innerTextField ->
+                        if (rawInput.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.input_placeholder),
+                                style = TextStyle(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.textMuted,
+                                ),
+                            )
+                        }
+                        innerTextField()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutputViewerPane(
+    state: NoteFixUiState,
+    plainCopied: Boolean,
+    onSelectViewMode: (OutputViewMode) -> Unit,
+    onSelectOutputMode: (OutputMode) -> Unit,
+    onCopyPlain: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onOpenExportStudio: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val colors = LocalNoteFixColors.current
+    val shape = RoundedCornerShape(12.dp)
+    val isPreview = state.outputViewMode == OutputViewMode.PREVIEW
+    val isPlain = !isPreview && state.options.outputMode != OutputMode.RICHTEXT
+    val isHtml = !isPreview && state.options.outputMode == OutputMode.RICHTEXT
+
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outline),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Pane header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.headerSurface)
+                    .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.fixed_note_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(cs.surfaceVariant)
+                            .padding(2.dp)
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        ViewToggleChip(
+                            label = stringResource(R.string.preview_label),
+                            selected = isPreview,
+                            testTag = "view_preview",
+                            onClick = { onSelectViewMode(OutputViewMode.PREVIEW) },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.source_plain_label),
+                            selected = isPlain,
+                            testTag = "output_mode_unicode",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.UNICODE)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.source_html_label),
+                            selected = isHtml,
+                            testTag = "output_mode_richtext",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.RICHTEXT)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onCopyPlain,
+                    enabled = state.hasContent,
+                    modifier = Modifier.testTag("copy_plain_button"),
+                ) {
+                    Icon(
+                        imageVector = if (plainCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.copy_plain),
+                        modifier = Modifier.size(18.dp),
+                        tint = if (plainCopied) cs.primary else if (state.hasContent) cs.onSurfaceVariant else colors.textMuted.copy(alpha = 0.4f),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = cs.outline, thickness = 1.dp)
+
+            if (state.hasContent) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.headerSurface.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenEditor,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, cs.outline),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_editor_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EditNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = cs.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_edit_blocks),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onOpenExportStudio,
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_export_studio_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Palette,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_export_studio),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider(color = cs.outline, thickness = 1.dp)
+            }
+
+            // Output body
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp)
+                    .padding(16.dp)
+                    .testTag("fixed_note_output"),
+            ) {
+                if (!state.hasContent) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = null,
+                            modifier = Modifier.size(34.dp),
+                            tint = colors.textMuted,
+                        )
+                        Text(
+                            text = stringResource(R.string.empty_output_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = stringResource(R.string.empty_output_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = state.outputViewMode,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "output_view_transition",
+                    ) { mode ->
+                        if (mode == OutputViewMode.PREVIEW) {
+                            NotePreview(blocks = state.result.blocks)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                Text(
+                                    text = state.sourceText,
+                                    style = TextStyle(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 12.sp,
+                                        lineHeight = 19.5.sp,
+                                        color = colors.textBody,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewToggleChip(
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val colors = LocalNoteFixColors.current
+    val activeShape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(activeShape)
+            .background(if (selected) colors.segmentActive else cs.surfaceVariant)
+            .then(
+                if (selected) Modifier.border(0.75.dp, cs.outline.copy(alpha = 0.85f), activeShape) else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun StatsBar(state: NoteFixUiState) {
+    val colors = LocalNoteFixColors.current
+    val stats = state.result.stats
+    val items = remember(stats) {
+        buildList {
+            if (stats.formulasFixed > 0) {
+                add("${stats.formulasFixed} ${if (stats.formulasFixed == 1) "formula" else "formulas"} fixed")
+            }
+            if (stats.greekConverted > 0) {
+                add("${stats.greekConverted} Greek ${if (stats.greekConverted == 1) "letter" else "letters"}")
+            }
+            if (stats.symbolsConverted > 0) {
+                add("${stats.symbolsConverted} ${if (stats.symbolsConverted == 1) "symbol" else "symbols"} converted")
+            }
+            if (stats.tablesFormatted > 0) {
+                add("${stats.tablesFormatted} ${if (stats.tablesFormatted == 1) "table" else "tables"} formatted")
+            }
+            if (stats.citationsRemoved > 0) {
+                add("${stats.citationsRemoved} ${if (stats.citationsRemoved == 1) "citation" else "citations"} removed")
+            }
+        }
+    }
+
+    val summary = when {
+        state.hasContent && items.isNotEmpty() -> items.joinToString(" · ")
+        state.hasContent -> stringResource(R.string.stats_no_latex)
+        else -> stringResource(R.string.stats_local_hint)
+    }
+
+    val modeHint = when (state.options.outputMode) {
+        OutputMode.UNICODE -> stringResource(R.string.hint_unicode)
+        OutputMode.RICHTEXT -> stringResource(R.string.hint_richtext)
+        OutputMode.MARKDOWN -> stringResource(R.string.hint_markdown)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+            ),
+            color = colors.textMuted,
+        )
+        if (state.hasContent) {
+            Text(
+                text = modeHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted.copy(alpha = 0.85f),
+            )
+        }
+    }
+}
