@@ -123,14 +123,6 @@ jobs:
           fi
           echo "Verified exact debug APK: $EXPECTED_APK"
 
-      - name: Upload debug APK artifact
-        id: upload_artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
       - name: Prepare APK release asset
         id: prepare_release
         run: |
@@ -141,13 +133,21 @@ jobs:
             exit 1
           fi
           RELEASE_DIR="$(mktemp -d)"
-          ASSET_PATH="${RELEASE_DIR}/app-debug.apk"
+          ASSET_PATH="${RELEASE_DIR}/notefix-v2.apk"
           cp "$SRC_APK" "$ASSET_PATH"
           if [ ! -f "$ASSET_PATH" ] || [ ! -s "$ASSET_PATH" ]; then
             echo "ERROR: Failed to copy APK to temporary release directory."
             exit 1
           fi
           echo "asset_path=${ASSET_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload debug APK artifact
+        id: upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notefix-v2-apk
+          path: ${{ steps.prepare_release.outputs.asset_path }}
+          if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
         id: publish_release
@@ -175,13 +175,13 @@ jobs:
               ;;
           esac
           ASSET_NAME="$(basename "$ASSET_PATH")"
-          if [ "$ASSET_NAME" != "app-debug.apk" ]; then
-            echo "ERROR: Release asset filename must be exactly app-debug.apk, got: $ASSET_NAME"
+          if [ "$ASSET_NAME" != "notefix-v2.apk" ]; then
+            echo "ERROR: Release asset filename must be exactly notefix-v2.apk, got: $ASSET_NAME"
             exit 1
           fi
 
           RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          RELEASE_TITLE="NoteFix v2 Debug APK Build #${GITHUB_RUN_NUMBER}"
           RELEASE_NOTES="$(cat <<EOF
           Automatically generated debug APK built by GitHub Actions.
 
@@ -215,14 +215,14 @@ jobs:
           set -euo pipefail
           if [ "$RELEASE_OUTCOME" = "success" ]; then
             RELEASE_URL="$(gh release view "$RELEASE_TAG" --json url --jq '.url')"
-            DIRECT_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
+            DIRECT_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/notefix-v2.apk"
 
             echo "Release tag: $RELEASE_TAG"
             echo "Release title: $RELEASE_TITLE"
             echo "Release URL: $RELEASE_URL"
-            echo "APK filename: app-debug.apk"
+            echo "APK filename: notefix-v2.apk"
             echo "DIRECT APK DOWNLOAD: $DIRECT_APK_URL"
-            echo "Backup Actions artifact: app-debug-apk"
+            echo "Backup Actions artifact: notefix-v2-apk"
 
             {
               echo "## DIRECT APK DOWNLOAD"
@@ -232,8 +232,8 @@ jobs:
               echo "- **Release Tag:** \`${RELEASE_TAG}\`"
               echo "- **Release Title:** ${RELEASE_TITLE}"
               echo "- **Release Page:** ${RELEASE_URL}"
-              echo "- **Asset Filename:** \`app-debug.apk\`"
-              echo "- **Backup Actions Artifact:** \`app-debug-apk\` remains available as a backup."
+              echo "- **Asset Filename:** \`notefix-v2.apk\`"
+              echo "- **Backup Actions Artifact:** \`notefix-v2-apk\` remains available as a backup."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "WARNING: GitHub Release publishing failed."
@@ -241,7 +241,7 @@ jobs:
               echo "The debug APK build succeeded (app/build/outputs/apk/debug/app-debug.apk)."
             fi
             if [ "$ARTIFACT_OUTCOME" = "success" ]; then
-              echo "The backup Actions artifact named app-debug-apk remains available."
+              echo "The backup Actions artifact named notefix-v2-apk remains available."
             fi
             echo "Do not assume the new APK is available through the direct latest-release link."
 
@@ -251,7 +251,7 @@ jobs:
               echo "⚠️ Release creation did not succeed, so the latest-release direct download link was not updated."
               if [ "$ARTIFACT_OUTCOME" = "success" ]; then
                 echo ""
-                echo "The debug APK build succeeded and the backup Actions artifact \`app-debug-apk\` remains available."
+                echo "The debug APK build succeeded and the backup Actions artifact \`notefix-v2-apk\` remains available."
               fi
             } >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">NoteFix</string>
+    <string name="app_name">NoteFix v2</string>
     <string name="starter_title">NoteFix v2</string>
     <string name="starter_subtitle">Clean Android Jetpack Compose foundation ready for the rewrite.</string>
     <string name="starter_badge">Starter Ready</string>
