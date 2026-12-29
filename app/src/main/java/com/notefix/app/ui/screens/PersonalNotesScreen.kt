@@ -189,20 +189,26 @@ fun PersonalNotesScreen(
                         }
 
                         if (notes.isNotEmpty()) {
+                            val isFiltering = query.isNotBlank() || filter == NotesFilter.PINNED || activeFolder != null
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = cs.surfaceVariant,
-                                border = BorderStroke(1.dp, cs.outline),
+                                color = if (isFiltering) colors.accentContainer else cs.surfaceVariant,
+                                border = BorderStroke(1.dp, if (isFiltering) cs.primary.copy(alpha = 0.25f) else cs.outline),
                             ) {
                                 Text(
-                                    text = if (notes.size == 1) {
+                                    text = if (isFiltering) {
+                                        "${filteredNotes.size} / ${notes.size}"
+                                    } else if (notes.size == 1) {
                                         stringResource(R.string.notes_count_single)
                                     } else {
                                         stringResource(R.string.notes_count_plural, notes.size)
                                     },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (isFiltering) colors.onAccentContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                                 )
                             }
                         }
@@ -243,7 +249,7 @@ fun PersonalNotesScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = cs.primary,
                                 unfocusedBorderColor = cs.outline,
@@ -468,8 +474,8 @@ private fun NotesFilterPill(
         shape = RoundedCornerShape(999.dp),
         color = if (selected) cs.primaryContainer else cs.surface,
         border = BorderStroke(
-            1.dp,
-            if (selected) cs.primary.copy(alpha = 0.25f) else cs.outline,
+            if (selected) 1.25.dp else 1.dp,
+            if (selected) cs.primary.copy(alpha = 0.55f) else cs.outline,
         ),
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -535,32 +541,40 @@ private fun PersonalNoteCard(
 
     Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = cs.surface,
+        shadowElevation = if (note.pinned) 2.dp else 1.dp,
         border = BorderStroke(
-            1.dp,
-            if (note.pinned) cs.primary.copy(alpha = 0.32f) else cs.outline,
+            if (note.pinned) 1.25.dp else 1.dp,
+            if (note.pinned) cs.primary.copy(alpha = 0.45f) else cs.outline,
         ),
         modifier = modifier.testTag("note_card_${note.id}"),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (note.pinned) {
-                    Icon(
-                        imageVector = Icons.Filled.PushPin,
-                        contentDescription = stringResource(R.string.notes_filter_pinned),
-                        tint = cs.primary,
+                    Box(
                         modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(15.dp),
-                    )
+                            .padding(end = 8.dp)
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(colors.accentContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = stringResource(R.string.notes_filter_pinned),
+                            tint = colors.onAccentContainer,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                 }
 
                 Text(

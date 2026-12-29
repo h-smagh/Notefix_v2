@@ -1,6 +1,7 @@
 package com.notefix.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,10 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusWeak
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Subscript
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -77,7 +82,7 @@ fun SettingsScreen(
                 .fillMaxWidth()
                 .widthIn(max = 680.dp)
                 .padding(horizontal = 16.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -101,22 +106,26 @@ fun SettingsScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val modes = listOf(
-                        OutputMode.UNICODE to R.string.output_unicode_short,
-                        OutputMode.RICHTEXT to R.string.output_richtext_short,
-                        OutputMode.MARKDOWN to R.string.output_markdown_short,
+                        Triple(OutputMode.UNICODE, R.string.output_unicode_short, Icons.Outlined.TextFields),
+                        Triple(OutputMode.RICHTEXT, R.string.output_richtext_short, Icons.Outlined.Code),
+                        Triple(OutputMode.MARKDOWN, R.string.output_markdown_short, Icons.Outlined.Notes),
                     )
-                    modes.forEach { (mode, labelRes) ->
+                    modes.forEach { (mode, labelRes, icon) ->
                         val selected = options.outputMode == mode
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) cs.primaryContainer else cs.surface,
-                            border = BorderStroke(1.dp, if (selected) cs.primary else cs.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) colors.accentContainer else cs.surface,
+                            shadowElevation = if (selected) 2.dp else 1.dp,
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) cs.primary else cs.outline,
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 76.dp)
                                 .selectable(
                                     selected = selected,
                                     role = Role.RadioButton,
@@ -124,16 +133,23 @@ fun SettingsScreen(
                                 )
                                 .testTag("opt_mode_${mode.name.lowercase()}"),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (selected) colors.onAccentContainer else cs.onSurfaceVariant,
+                                )
                                 Text(
                                     text = stringResource(labelRes),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     ),
-                                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    color = if (selected) colors.onAccentContainer else cs.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                 )
@@ -141,6 +157,16 @@ fun SettingsScreen(
                         }
                     }
                 }
+                Text(
+                    text = when (options.outputMode) {
+                        OutputMode.UNICODE -> stringResource(R.string.hint_unicode)
+                        OutputMode.RICHTEXT -> stringResource(R.string.hint_richtext)
+                        OutputMode.MARKDOWN -> stringResource(R.string.hint_markdown)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -153,8 +179,9 @@ fun SettingsScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = cs.surface,
+                    shadowElevation = 1.dp,
                     border = BorderStroke(1.dp, cs.outline),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -215,8 +242,9 @@ fun SettingsScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = cs.surface,
+                    shadowElevation = 1.dp,
                     border = BorderStroke(1.dp, cs.outline),
                 ) {
                     SettingToggleRow(
@@ -243,7 +271,7 @@ fun SettingsScreen(
                         onShowMessage(resetMessage)
                     },
                     enabled = !isDefault,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(
                         1.dp,
                         if (!isDefault) cs.outline else colors.borderSubtle,
@@ -289,7 +317,7 @@ private fun SettingToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = 74.dp)
             .toggleable(
                 value = checked,
                 role = Role.Switch,
@@ -300,12 +328,20 @@ private fun SettingToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(22.dp),
-            tint = if (checked) cs.primary else colors.textMuted,
-        )
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (checked) colors.accentContainer else cs.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = if (checked) colors.onAccentContainer else colors.textMuted,
+            )
+        }
 
         Column(
             modifier = Modifier.weight(1f),

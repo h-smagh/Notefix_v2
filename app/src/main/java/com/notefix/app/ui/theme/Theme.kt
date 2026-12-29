@@ -25,6 +25,11 @@ data class NoteFixExtraColors(
     val textMuted: Color,
     val danger: Color,
     val dangerContainer: Color,
+    val accent: Color,
+    val accentContainer: Color,
+    val onAccentContainer: Color,
+    val success: Color,
+    val successContainer: Color,
 )
 
 private val LightExtraColors = NoteFixExtraColors(
@@ -39,6 +44,11 @@ private val LightExtraColors = NoteFixExtraColors(
     textMuted = LightTextMuted,
     danger = LightDanger,
     dangerContainer = LightDangerContainer,
+    accent = LightAccent,
+    accentContainer = LightAccentContainer,
+    onAccentContainer = LightOnAccentContainer,
+    success = LightSuccess,
+    successContainer = LightSuccessContainer,
 )
 
 private val DarkExtraColors = NoteFixExtraColors(
@@ -53,15 +63,20 @@ private val DarkExtraColors = NoteFixExtraColors(
     textMuted = DarkTextMuted,
     danger = DarkDanger,
     dangerContainer = DarkDangerContainer,
+    accent = DarkAccent,
+    accentContainer = DarkAccentContainer,
+    onAccentContainer = DarkOnAccentContainer,
+    success = DarkSuccess,
+    successContainer = DarkSuccessContainer,
 )
 
 val LocalNoteFixColors = staticCompositionLocalOf { LightExtraColors }
 
 private val LightColorScheme = lightColorScheme(
-    primary = Slate900,
+    primary = LightAccent,
     onPrimary = Color.White,
-    primaryContainer = Slate100,
-    onPrimaryContainer = Slate900,
+    primaryContainer = LightAccentContainer,
+    onPrimaryContainer = LightOnAccentContainer,
     secondary = Slate600,
     onSecondary = Color.White,
     background = LightBg,
@@ -77,7 +92,7 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
-    onPrimary = DarkBg,
+    onPrimary = DarkAccentOn,
     primaryContainer = DarkPrimaryContainer,
     onPrimaryContainer = DarkOnPrimaryContainer,
     secondary = DarkSecondary,
@@ -94,9 +109,9 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val NoteFixShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
 )
 
 @Composable

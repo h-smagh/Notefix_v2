@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -688,16 +689,24 @@ private fun NoteFixApp(
                         label = "tab_crossfade",
                     ) { tab ->
                         when (tab) {
-                            AppTab.CONVERTER -> ConverterScreen(
-                                state = state,
-                                onChangeInput = viewModel::updateInput,
-                                onClearInput = viewModel::clearInput,
-                                onSelectOutputMode = viewModel::setOutputMode,
-                                onSelectOutputViewMode = viewModel::setOutputViewMode,
-                                onOpenEditor = viewModel::openEditor,
-                                onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
-                                onShowMessage = showMessage,
-                            )
+                            AppTab.CONVERTER -> {
+                                val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
+                                ConverterScreen(
+                                    state = state,
+                                    onChangeInput = viewModel::updateInput,
+                                    onClearInput = viewModel::clearInput,
+                                    onSelectOutputMode = viewModel::setOutputMode,
+                                    onSelectOutputViewMode = viewModel::setOutputViewMode,
+                                    onOpenEditor = viewModel::openEditor,
+                                    onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
+                                    onSaveToNotes = {
+                                        if (viewModel.saveConverterToPersonalNotes() != null) {
+                                            showMessage(savedToNotesMsg)
+                                        }
+                                    },
+                                    onShowMessage = showMessage,
+                                )
+                            }
 
                             AppTab.NOTES -> {
                                 val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
@@ -801,15 +810,35 @@ private fun NoteFixTopBar(
                                     .clip(RoundedCornerShape(8.dp)),
                             )
                         }
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp,
-                                letterSpacing = (-0.4).sp,
-                            ),
-                            color = cs.onSurface,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "NoteFix",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 19.sp,
+                                    letterSpacing = (-0.45).sp,
+                                ),
+                                color = cs.onSurface,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colors.accentContainer,
+                            ) {
+                                Text(
+                                    text = "v2",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.3.sp,
+                                    ),
+                                    color = colors.onAccentContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -859,16 +888,34 @@ private fun NoteFixTopBar(
                     }
 
                     if (showCopyAction) {
+                        val copyBg by animateColorAsState(
+                            targetValue = when {
+                                copied -> colors.success
+                                canCopy -> cs.primary
+                                else -> cs.primary.copy(alpha = 0.35f)
+                            },
+                            animationSpec = tween(200),
+                            label = "copy_btn_bg",
+                        )
+                        val copyFg by animateColorAsState(
+                            targetValue = when {
+                                copied && darkMode -> Color(0xFF06241B)
+                                copied -> Color.White
+                                else -> cs.onPrimary
+                            },
+                            animationSpec = tween(200),
+                            label = "copy_btn_fg",
+                        )
                         Button(
                             onClick = onCopy,
                             enabled = canCopy,
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = cs.primary,
-                                contentColor = cs.onPrimary,
-                                disabledContainerColor = cs.primary.copy(alpha = 0.4f),
-                                disabledContentColor = cs.onPrimary.copy(alpha = 0.7f),
+                                containerColor = copyBg,
+                                contentColor = copyFg,
+                                disabledContainerColor = copyBg,
+                                disabledContentColor = copyFg.copy(alpha = 0.75f),
                             ),
                             modifier = Modifier.testTag("copy_fixed_note_button"),
                         ) {
@@ -887,7 +934,7 @@ private fun NoteFixTopBar(
                     }
                 }
             }
-            HorizontalDivider(color = cs.outline, thickness = 1.dp)
+            HorizontalDivider(color = cs.outline.copy(alpha = 0.8f), thickness = 1.dp)
         }
     }
 }
