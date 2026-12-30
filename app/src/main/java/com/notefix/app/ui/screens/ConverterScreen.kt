@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,10 +71,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -85,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.notefix.app.R
 import com.notefix.app.data.ClipboardHelper
-import com.notefix.app.engine.NotePresets
 import com.notefix.app.engine.OutputMode
 import com.notefix.app.ui.NoteFixUiState
 import com.notefix.app.ui.OutputViewMode
@@ -121,7 +122,6 @@ fun ConverterScreen(
         }
     }
 
-    // Automatically re-expand raw editor whenever input is cleared
     LaunchedEffect(state.hasContent) {
         if (!state.hasContent) rawExpanded = true
     }
@@ -139,11 +139,11 @@ fun ConverterScreen(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 112.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Calm editorial Hero intro
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Clean editorial Hero intro
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -192,50 +192,6 @@ fun ConverterScreen(
             )
         }
 
-        // Quick-start preset strip when empty so users can test every note type in 1 tap
-        AnimatedVisibility(
-            visible = !state.hasContent,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "TRY A SAMPLE",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp,
-                        fontSize = 10.5.sp,
-                    ),
-                    color = colors.textMuted,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NotePresets.ALL.forEach { preset ->
-                        Surface(
-                            onClick = { onChangeInput(preset.content) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = cs.surface,
-                            border = BorderStroke(1.dp, cs.outline),
-                            modifier = Modifier.testTag("preset_${preset.id}"),
-                        ) {
-                            Text(
-                                text = preset.shortLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Responsive workspace: stacked on Compact, 2-column side-by-side on Medium/Expanded
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val isWide = maxWidth >= 760.dp
@@ -254,7 +210,7 @@ fun ConverterScreen(
                         val pasted = ClipboardHelper.readPlainText(context)
                         if (!pasted.isNullOrEmpty()) {
                             onChangeInput(pasted)
-                            rawExpanded = false
+                            if (!isWide) rawExpanded = false
                         } else {
                             onShowMessage(emptyClipboardMsg)
                         }
@@ -314,7 +270,7 @@ fun ConverterScreen(
             }
         }
 
-        // Subtle footer
+        // Subtle privacy footer
         Text(
             text = stringResource(R.string.footer_privacy),
             style = MaterialTheme.typography.bodySmall,
@@ -343,7 +299,8 @@ private fun InputEditorPane(
 ) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val focusRequester = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
 
     val borderColor by animateColorAsState(
@@ -360,11 +317,11 @@ private fun InputEditorPane(
         modifier = modifier,
         shape = shape,
         color = cs.surface,
-        shadowElevation = if (isFocused && expanded) 2.dp else 0.5.dp,
+        shadowElevation = if (isFocused && expanded) 3.dp else 1.dp,
         border = BorderStroke(if (isFocused && expanded) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header (tappable to expand/collapse when filled on phone)
+            // Pane header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -372,7 +329,7 @@ private fun InputEditorPane(
                     .then(
                         if (showCollapseToggle) Modifier.clickable(onClick = onToggleExpanded) else Modifier
                     )
-                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -381,12 +338,20 @@ private fun InputEditorPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Code,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = cs.onSurfaceVariant,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(cs.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Code,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = cs.onSurfaceVariant,
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Text(
                             text = stringResource(R.string.raw_note_label),
@@ -409,11 +374,11 @@ private fun InputEditorPane(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
-                    if (hasContent) {
+                if (hasContent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
                         Surface(
                             onClick = onPaste,
                             shape = RoundedCornerShape(9.dp),
@@ -438,30 +403,29 @@ private fun InputEditorPane(
                                 )
                             }
                         }
-                    }
-                    IconButton(
-                        onClick = onClear,
-                        enabled = hasContent,
-                        modifier = Modifier.testTag("clear_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = stringResource(R.string.clear_label),
-                            modifier = Modifier.size(18.dp),
-                            tint = if (hasContent) cs.onSurfaceVariant else colors.textMuted.copy(alpha = 0.35f),
-                        )
-                    }
-                    if (showCollapseToggle) {
                         IconButton(
-                            onClick = onToggleExpanded,
-                            modifier = Modifier.testTag("toggle_raw_button"),
+                            onClick = onClear,
+                            modifier = Modifier.testTag("clear_button"),
                         ) {
                             Icon(
-                                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = if (expanded) "Collapse raw input" else "Expand raw input",
-                                modifier = Modifier.size(20.dp),
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.clear_label),
+                                modifier = Modifier.size(18.dp),
                                 tint = cs.onSurfaceVariant,
                             )
+                        }
+                        if (showCollapseToggle) {
+                            IconButton(
+                                onClick = onToggleExpanded,
+                                modifier = Modifier.testTag("toggle_raw_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = if (expanded) "Collapse raw input" else "Expand raw input",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = cs.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -481,7 +445,7 @@ private fun InputEditorPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onToggleExpanded)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                 )
             }
 
@@ -495,16 +459,23 @@ private fun InputEditorPane(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 160.dp, max = 340.dp)
+                            .heightIn(min = 196.dp, max = 340.dp)
                             .verticalScroll(rememberScrollState())
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { focusRequester.requestFocus() },
+                            )
                             .padding(16.dp),
+                        contentAlignment = if (rawInput.isEmpty() && !isFocused) Alignment.Center else Alignment.TopStart,
                     ) {
                         BasicTextField(
                             value = rawInput,
                             onValueChange = onChangeInput,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = if (rawInput.isEmpty()) 96.dp else 128.dp)
+                                .heightIn(min = if (rawInput.isEmpty() && !isFocused) 164.dp else 140.dp)
+                                .focusRequester(focusRequester)
                                 .onFocusChanged { isFocused = it.isFocused }
                                 .testTag("raw_note_input"),
                             textStyle = TextStyle(
@@ -515,7 +486,7 @@ private fun InputEditorPane(
                             ),
                             cursorBrush = SolidColor(cs.primary),
                             decorationBox = { innerTextField ->
-                                if (rawInput.isEmpty()) {
+                                if (rawInput.isEmpty() && isFocused) {
                                     Text(
                                         text = stringResource(R.string.input_placeholder),
                                         style = TextStyle(
@@ -529,34 +500,69 @@ private fun InputEditorPane(
                                 innerTextField()
                             },
                         )
-                    }
-                    if (!hasContent) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                            horizontalArrangement = Arrangement.Start,
-                        ) {
-                            Button(
-                                onClick = onPaste,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = cs.primary,
-                                    contentColor = cs.onPrimary,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
-                                modifier = Modifier.testTag("input_paste_cta"),
+
+                        // Balanced centered drop-zone overlay when empty and unfocused
+                        if (rawInput.isEmpty() && !isFocused) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentPaste,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Paste from clipboard",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(cs.surfaceVariant)
+                                        .border(1.dp, cs.outline, RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPaste,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = cs.onSurface,
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "Paste your NotebookLM note",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = cs.onSurface,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = "or tap anywhere to start typing",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                                Button(
+                                    onClick = onPaste,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = cs.primary,
+                                        contentColor = cs.onPrimary,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                    modifier = Modifier.testTag("input_paste_cta"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPaste,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(7.dp))
+                                    Text(
+                                        text = "Paste from clipboard",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
                             }
                         }
                     }
@@ -582,7 +588,7 @@ private fun OutputViewerPane(
 ) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val isPreview = state.outputViewMode == OutputViewMode.PREVIEW
     val isPlain = !isPreview && state.options.outputMode == OutputMode.UNICODE
     val isHtml = !isPreview && state.options.outputMode == OutputMode.RICHTEXT
@@ -592,7 +598,7 @@ private fun OutputViewerPane(
         modifier = modifier,
         shape = shape,
         color = cs.surface,
-        shadowElevation = 0.5.dp,
+        shadowElevation = 1.dp,
         border = BorderStroke(1.dp, cs.outline),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -601,7 +607,7 @@ private fun OutputViewerPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.headerSurface)
-                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -770,21 +776,22 @@ private fun OutputViewerPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 200.dp)
+                    .heightIn(min = 180.dp)
                     .padding(16.dp)
                     .testTag("fixed_note_output"),
+                contentAlignment = if (!state.hasContent) Alignment.Center else Alignment.TopStart,
             ) {
                 if (!state.hasContent) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 12.dp),
+                            .padding(vertical = 24.dp, horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(cs.surfaceVariant)
                                 .border(1.dp, cs.outline, RoundedCornerShape(14.dp)),
@@ -793,18 +800,17 @@ private fun OutputViewerPane(
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                                 tint = cs.onSurfaceVariant,
                             )
                         }
-
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.empty_output_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Clean output appears here",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = cs.onSurface,
                                 textAlign = TextAlign.Center,
                             )
@@ -847,7 +853,6 @@ private fun OutputViewerPane(
                 }
             }
 
-            // Clean inline stats footer docked inside the output card
             if (state.hasContent) {
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 StatsFooter(state = state)

@@ -46,11 +46,14 @@ object NoteExporter {
     private const val PDF_MARGIN_BOTTOM = 42f
     private const val STUDY_MARGIN_RATIO = 0.28f
 
-    private const val IMAGE_WIDTH = 1200
+    const val LONG_IMAGE_WIDTH = 2160
+    const val CARD_IMAGE_WIDTH = 2160
+    private const val DESIGN_IMAGE_WIDTH = 1200f
     private const val IMAGE_PADDING_H = 68f
     private const val IMAGE_PADDING_V = 66f
     private const val IMAGE_SCALE = 1.9f
-    private const val MAX_IMAGE_HEIGHT = 8200
+    private const val MAX_IMAGE_HEIGHT = 12000
+    private const val MAX_BITMAP_BYTES = 96_000_000L
 
     private val CITATION_REGEX = Regex(" ?\\[\\d+(?:\\s*[,–-]\\s*\\d+)*\\]")
 
@@ -540,8 +543,10 @@ object NoteExporter {
             canvas.drawLine(marginH, 38.5f, rightEdge, 38.5f, rulePaint)
         }
 
-        // Subtle footer rule (non-editorial styles draw the divider above footer)
-        if (!palette.editorialMode) {
+        // Subtle footer rule (non-editorial styles draw the divider only when footer content exists)
+        val hasFooterLeft = config.showTimestamps
+        val hasFooterRight = config.showPageNumbers
+        if (!palette.editorialMode && (hasFooterLeft || hasFooterRight)) {
             val footerRulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.borderSubtle
                 strokeWidth = 0.6f
@@ -549,20 +554,17 @@ object NoteExporter {
             canvas.drawLine(marginH, pageHeight - 32f, rightEdge, pageHeight - 32f, footerRulePaint)
         }
 
-        // Footer text
-        val footerParts = mutableListOf("NoteFix")
-        if (config.showTimestamps) footerParts.add(dateLabel)
-        val leftFooter = footerParts.joinToString("  •  ")
-
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             typeface = if (palette.editorialMode) fonts.mono else fonts.sans
             textSize = if (palette.editorialMode) 7.2f else 7.8f
             color = palette.textMuted
         }
         val footerY = pageHeight - 17.5f
-        canvas.drawText(leftFooter, marginH, footerY, footerPaint)
+        if (hasFooterLeft) {
+            canvas.drawText(dateLabel, marginH, footerY, footerPaint)
+        }
 
-        if (config.showPageNumbers) {
+        if (hasFooterRight) {
             val label = if (palette.editorialMode) {
                 "$counterPrefix $pageNum / $totalPages"
             } else {
@@ -704,7 +706,7 @@ object NoteExporter {
         blocks: List<NoteBlock>,
         title: String,
         config: ExportConfig,
-        targetWidth: Int = 1080,
+        targetWidth: Int = CARD_IMAGE_WIDTH,
     ): List<Bitmap> = renderPdfPreviewPages(
         context = context,
         blocks = blocks,
@@ -788,7 +790,7 @@ object NoteExporter {
             blocks = blocks,
             title = title,
             config = config,
-            targetWidth = 1080,
+            targetWidth = CARD_IMAGE_WIDTH,
             counterPrefix = "Card",
             onlyIndex = cardIndex,
         ) { _, _, bitmap ->
@@ -816,7 +818,7 @@ object NoteExporter {
             blocks = blocks,
             title = title,
             config = config,
-            targetWidth = 1080,
+            targetWidth = CARD_IMAGE_WIDTH,
             counterPrefix = "Card",
         ) { idx, _, bitmap ->
             try {
@@ -851,11 +853,11 @@ object NoteExporter {
         blocks: List<NoteBlock>,
         title: String,
         config: ExportConfig,
-        targetWidth: Int = IMAGE_WIDTH,
+        targetWidth: Int = LONG_IMAGE_WIDTH,
     ): Bitmap {
         val fonts = fontsFor(context)
         val palette = paletteFor(config.paperStyle)
-        val ratio = targetWidth.toFloat() / IMAGE_WIDTH.toFloat()
+        val ratio = targetWidth.toFloat() / DESIGN_IMAGE_WIDTH
         val scale = IMAGE_SCALE * config.textSize.scale * ratio
         val padH = IMAGE_PADDING_H * ratio
         val padV = IMAGE_PADDING_V * ratio
@@ -875,9 +877,11 @@ object NoteExporter {
         )
 
         val bodyHeight = chunks.sumOf { (it.spacingBefore + it.height + it.spacingAfter).toDouble() }.toFloat()
-        val footerHeight = 62f * ratio
+        val hasFooter = config.showTimestamps
+        val footerHeight = if (hasFooter) 62f * ratio else 0f
         val rawHeight = ceil((padV * 2f + bodyHeight + footerHeight).toDouble()).toInt()
-        val maxH = (MAX_IMAGE_HEIGHT * ratio).toInt().coerceAtLeast(360)
+        val byteSafeMaxH = (MAX_BITMAP_BYTES / max(1L, targetWidth.toLong() * 4L)).toInt()
+        val maxH = minOf((MAX_IMAGE_HEIGHT * ratio).toInt(), byteSafeMaxH).coerceAtLeast(360)
         val height = rawHeight.coerceIn((360 * ratio).toInt().coerceAtLeast(240), maxH)
 
         val bitmap = Bitmap.createBitmap(targetWidth, height, Bitmap.Config.ARGB_8888)
@@ -958,24 +962,23 @@ object NoteExporter {
             y += chunk.height + chunk.spacingAfter
         }
 
-        // Footer rule (non-editorial styles only) + brand mark
-        if (!palette.editorialMode) {
-            val ruleY = height - 66f * ratio
-            val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.borderSubtle
-                strokeWidth = max(0.8f, 1.4f * ratio)
+        if (hasFooter) {
+            if (!palette.editorialMode) {
+                val ruleY = height - 66f * ratio
+                val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.borderSubtle
+                    strokeWidth = max(0.8f, 1.4f * ratio)
+                }
+                canvas.drawLine(padH, ruleY, padH + contentWidth, ruleY, rulePaint)
             }
-            canvas.drawLine(padH, ruleY, padH + contentWidth, ruleY, rulePaint)
-        }
 
-        val footerParts = mutableListOf("NoteFix")
-        if (config.showTimestamps) footerParts.add(currentDateLabel())
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = if (palette.editorialMode) fonts.mono else fonts.sans
-            textSize = (if (palette.editorialMode) 15.5f else 18f) * ratio
-            color = palette.textMuted
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+                typeface = if (palette.editorialMode) fonts.mono else fonts.sans
+                textSize = (if (palette.editorialMode) 15.5f else 18f) * ratio
+                color = palette.textMuted
+            }
+            canvas.drawText(currentDateLabel(), padH, height - 32f * ratio, footerPaint)
         }
-        canvas.drawText(footerParts.joinToString("  •  "), padH, height - 32f * ratio, footerPaint)
 
         return bitmap
     }
@@ -987,7 +990,7 @@ object NoteExporter {
         config: ExportConfig,
         outputStream: OutputStream,
     ) {
-        val bitmap = renderPngBitmap(context, blocks, title, config, IMAGE_WIDTH)
+        val bitmap = renderPngBitmap(context, blocks, title, config, LONG_IMAGE_WIDTH)
         try {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
         } finally {
@@ -1017,7 +1020,7 @@ object NoteExporter {
         if (includeHeader && title.isNotBlank()) {
             val eyebrow = if (isEditorial) "STUDY NOTE" else null
             val eyebrowPaint = if (isEditorial) {
-                TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
                     typeface = fonts.mono
                     textSize = 6.8f * scale
                     color = palette.textMuted
@@ -1474,7 +1477,7 @@ object NoteExporter {
             italic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
-        return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        return TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             this.typeface = if (style == Typeface.NORMAL) typeface else Typeface.create(typeface, style)
             this.isFakeBoldText = bold
             this.textSize = size

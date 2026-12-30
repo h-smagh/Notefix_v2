@@ -862,7 +862,7 @@ private fun NoteFixTopBar(
                     }
                 }
             }
-            HorizontalDivider(color = cs.outline.copy(alpha = 0.8f), thickness = 1.dp)
+            HorizontalDivider(color = cs.outline.copy(alpha = 0.5f), thickness = 1.dp)
         }
     }
 }

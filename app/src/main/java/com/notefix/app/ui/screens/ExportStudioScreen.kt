@@ -152,7 +152,7 @@ fun ExportStudioScreen(
                     blocks = blocks,
                     title = documentTitle,
                     config = config,
-                    previewWidthPx = 700,
+                    previewWidthPx = 1080,
                     counterPrefix = counterLabel,
                 )
             }
@@ -164,7 +164,7 @@ fun ExportStudioScreen(
                     blocks = blocks,
                     title = documentTitle,
                     config = config,
-                    targetWidth = 700,
+                    targetWidth = 1080,
                 )
             }
             pngPreview = rendered
@@ -484,8 +484,9 @@ fun ExportStudioScreen(
                                     border = BorderStroke(1.dp, cs.outline),
                                 ) {
                                     val dims = pngPreview?.takeIf { it.width > 0 }?.let {
-                                        val fullH = (it.height.toFloat() * (1200f / it.width.toFloat())).toInt()
-                                        "Long PNG  •  1200 × $fullH px"
+                                        val exportW = NoteExporter.LONG_IMAGE_WIDTH
+                                        val fullH = (it.height.toFloat() * (exportW.toFloat() / it.width.toFloat())).toInt()
+                                        "Long PNG  •  $exportW × $fullH px"
                                     } ?: "High-Res Long PNG"
                                     Text(
                                         text = dims,
