@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.notefix.app.engine.InlineSpan
 import com.notefix.app.engine.NoteBlock
+import com.notefix.app.engine.parseTableCellLines
 import com.notefix.app.ui.theme.JetBrainsMonoFamily
 import com.notefix.app.ui.theme.LocalNoteFixColors
 import com.notefix.app.ui.theme.LoraFamily
@@ -318,23 +319,17 @@ private fun PreviewTable(block: NoteBlock.Table) {
                     ) {
                         for (c in 0 until columnCount) {
                             val spans = row.getOrNull(c).orEmpty()
-                            val annotated = remember(spans, cs.onSurface, colors.codeBg) {
-                                buildSpannedText(spans, cs.onSurface, colors.codeBg)
-                            }
-                            Text(
-                                text = annotated,
-                                modifier = (if (fitsInContainer) {
-                                    Modifier.weight(colWidths[c].value.coerceAtLeast(1f))
-                                } else {
-                                    Modifier.width(colWidths[c])
-                                }).padding(horizontal = 12.dp, vertical = 9.dp),
-                                style = TextStyle(
-                                    fontFamily = PlusJakartaSansFamily,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.5.sp,
-                                    color = colors.textBody,
-                                    fontFeatureSettings = "tnum",
-                                ),
+                            val cellMod = (if (fitsInContainer) {
+                                Modifier.weight(colWidths[c].value.coerceAtLeast(1f))
+                            } else {
+                                Modifier.width(colWidths[c])
+                            }).padding(horizontal = 12.dp, vertical = 9.dp)
+                            PreviewTableCellContent(
+                                spans = spans,
+                                modifier = cellMod,
+                                strongColor = cs.onSurface,
+                                textColor = colors.textBody,
+                                codeBg = colors.codeBg,
                             )
                         }
                     }
@@ -342,6 +337,77 @@ private fun PreviewTable(block: NoteBlock.Table) {
                         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTableCellContent(
+    spans: List<InlineSpan>,
+    modifier: Modifier,
+    strongColor: Color,
+    textColor: Color,
+    codeBg: Color,
+) {
+    val lines = remember(spans) { parseTableCellLines(spans) }
+    val hasStructuredList = remember(lines) { lines.any { it.marker != null || it.depth > 0 } }
+    val baseStyle = TextStyle(
+        fontFamily = PlusJakartaSansFamily,
+        fontSize = 13.sp,
+        lineHeight = 18.5.sp,
+        color = textColor,
+        fontFeatureSettings = "tnum",
+    )
+
+    if (!hasStructuredList) {
+        val annotated = remember(spans, strongColor, codeBg) {
+            buildSpannedText(spans, strongColor, codeBg)
+        }
+        Text(text = annotated, modifier = modifier, style = baseStyle)
+        return
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        lines.forEach { line ->
+            val indentDp = (line.depth * 14).dp
+            val marker = line.marker
+            if (marker != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = indentDp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        text = marker,
+                        modifier = Modifier.width(if (line.isOrdered) 22.dp else 13.dp),
+                        style = baseStyle.copy(
+                            fontWeight = if (line.markerBold) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (line.markerBold) strongColor else textColor.copy(alpha = 0.72f),
+                        ),
+                    )
+                    Text(
+                        text = remember(line.content, strongColor, codeBg) {
+                            buildSpannedText(line.content, strongColor, codeBg)
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = baseStyle,
+                    )
+                }
+            } else if (line.content.isNotEmpty()) {
+                Text(
+                    text = remember(line.content, strongColor, codeBg) {
+                        buildSpannedText(line.content, strongColor, codeBg)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = indentDp),
+                    style = baseStyle,
+                )
             }
         }
     }

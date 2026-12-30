@@ -323,4 +323,46 @@ class LatexFixerTest {
         assertFalse(result.plainText.contains("[2]"))
         assertEquals(1, result.stats.citationsRemoved)
     }
+
+    @Test
+    fun preservesNestedListIndentationInTablesAndParsesLines() {
+        val input = """
+            | Topic | Details |
+            | --- | --- |
+            | Capsule | - **Outer:** item<br>  - Sub point<br>    - Deep point |
+            | Steps | 1. First<br>  2. Nested step |
+            | Prose | Hello<br> world |
+        """.trimIndent()
+        val result = LatexFixer.fixNotebookNote(input, FixOptions(preserveBoldItalic = true))
+
+        assertTrue(result.plainText.contains("- Outer: item\n  - Sub point\n    - Deep point"))
+        assertTrue(result.plainText.contains("Hello\nworld"))
+        assertTrue(result.html.contains("padding-left:14px;text-indent:-11px;"))
+        assertTrue(result.html.contains("padding-left:28px;text-indent:-11px;"))
+        assertTrue(result.html.contains("padding-left:42px;text-indent:-11px;"))
+        assertTrue(result.html.contains("• <strong>Outer:</strong> item"))
+        assertTrue(result.html.contains("◦ Sub point"))
+        assertTrue(result.html.contains("▪ Deep point"))
+        assertTrue(result.html.contains("Hello<br>world"))
+
+        val table = result.blocks.single() as NoteBlock.Table
+        val listLines = parseTableCellLines(table.rows[0][1])
+        assertEquals(3, listLines.size)
+        assertEquals(0, listLines[0].depth)
+        assertEquals("•", listLines[0].marker)
+        assertEquals("Outer:", listLines[0].content.first().text)
+        assertTrue(listLines[0].content.first().bold)
+        assertEquals(1, listLines[1].depth)
+        assertEquals("◦", listLines[1].marker)
+        assertEquals(2, listLines[2].depth)
+        assertEquals("▪", listLines[2].marker)
+
+        val stepLines = parseTableCellLines(table.rows[1][1])
+        assertEquals(2, stepLines.size)
+        assertEquals("1.", stepLines[0].marker)
+        assertTrue(stepLines[0].isOrdered)
+        assertEquals(0, stepLines[0].depth)
+        assertEquals("2.", stepLines[1].marker)
+        assertEquals(1, stepLines[1].depth)
+    }
 }

@@ -1,7 +1,6 @@
 package com.notefix.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,6 +50,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -62,27 +69,30 @@ data class DockDestination(
 
 enum class DockDirection { Top, Middle, Bottom }
 
-private val DEFAULT_DOCK_ICON_SIZE = 40.dp
-private val DEFAULT_DOCK_MAGNIFICATION = 60.dp
-private val DEFAULT_DOCK_DISTANCE = 140.dp
+private val DEFAULT_DOCK_HEIGHT = 58.dp
+private val DEFAULT_DOCK_ICON_SIZE = 42.dp
+private val DEFAULT_DOCK_MAGNIFICATION = 68.dp
+private val DEFAULT_DOCK_DISTANCE = 150.dp
 
 /**
- * Native Compose port of the Magic UI `Dock` / `DockIcon`:
- * - Fixed 58dp rounded-2xl (16dp) translucent border pill with p-2 (8dp) and gap-2 (8dp)
- * - Real layout width/height expansion (`40dp -> 60dp`) so neighboring icons push apart
- *   smoothly and the dock capsule breathes horizontally as you hover or slide across it
- * - Linear triangle falloff `[-distance, 0, distance] -> [size, magnification, size]`
- * - Spring physics matched to `{ mass: 0.1, stiffness: 150, damping: 12 }`
- * - Supports both mouse/stylus hover and Android touch-slide scrubbing (select on lift)
+ * Native Compose floating magnifying dock inspired by Magic UI `Dock` / `DockIcon`:
+ * - Real frosted glass backdrop blur via Haze 1.6 (`backdrop-blur-md` equivalent on Android 12+
+ *   with automatic RenderScript fallback on older Android) and a specular top-lit glass border
+ * - Bottom-aligned (`direction = Bottom`) by default so magnified icons pop smoothly upward
+ *   above the 58dp capsule while their baseline stays anchored inside the pill
+ * - Real layout width expansion (`42dp -> 68dp`) pushes neighboring icons apart smoothly
+ * - Bouncy spring physics (`dampingRatio = 0.56f, stiffness = 620f`) with both touch-slide
+ *   scrubbing (select on lift) and a brief tap magnification pulse so regular taps feel alive
  */
 @Composable
 fun FloatingDock(
     items: List<DockDestination>,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
     iconSize: Dp = DEFAULT_DOCK_ICON_SIZE,
     iconMagnification: Dp = DEFAULT_DOCK_MAGNIFICATION,
     iconDistance: Dp = DEFAULT_DOCK_DISTANCE,
-    direction: DockDirection = DockDirection.Middle,
+    direction: DockDirection = DockDirection.Bottom,
     disableMagnification: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -90,9 +100,10 @@ fun FloatingDock(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
 
-    val dockPadding = 8.dp
-    val dockGap = 8.dp
-    val padPx = with(density) { dockPadding.toPx() }
+    val dockPaddingH = 10.dp
+    val dockPaddingV = 8.dp
+    val dockGap = 10.dp
+    val padHPx = with(density) { dockPaddingH.toPx() }
     val sizePx = with(density) { iconSize.toPx() }
     val gapPx = with(density) { dockGap.toPx() }
     val distancePx = with(density) { iconDistance.toPx() }
@@ -101,17 +112,43 @@ fun FloatingDock(
     var pointerX by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     var rowWidthPx by remember { mutableIntStateOf(0) }
     var lastHapticIndex by remember { mutableIntStateOf(-1) }
+    var tapPulseIndex by remember { mutableIntStateOf(-1) }
+    var tapPulseNonce by remember { mutableIntStateOf(0) }
 
-    val glassShape = RoundedCornerShape(16.dp)
-    val glassBg = if (isDark) {
-        Color(0xB8000000) // matches dark:bg-black/10 frosted pill with legibility
-    } else {
-        Color(0xD9FFFFFF) // matches bg-white/10 frosted pill cleanly on alabaster
+    // Brief spring pop pulse on normal taps so mobile users see the dock magnify
+    LaunchedEffect(tapPulseNonce) {
+        if (tapPulseNonce > 0 && tapPulseIndex in items.indices) {
+            delay(175L)
+            tapPulseIndex = -1
+            pointerX = Float.POSITIVE_INFINITY
+        }
     }
-    val glassBorderColor = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
+
+    val glassShape = RoundedCornerShape(18.dp)
+    val glassTintColor = if (isDark) {
+        Color(0xFF0A0A09).copy(alpha = 0.44f)
     } else {
-        Color.Black.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.42f)
+    }
+    val fallbackBg = if (isDark) {
+        Color(0xFF141413).copy(alpha = 0.86f)
+    } else {
+        Color.White.copy(alpha = 0.86f)
+    }
+    val glassBorderBrush = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.08f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.72f),
+                Color.Black.copy(alpha = 0.12f),
+            ),
+        )
     }
 
     val verticalAlign = when (direction) {
@@ -120,7 +157,6 @@ fun FloatingDock(
         DockDirection.Bottom -> Alignment.Bottom
     }
 
-    // Compute which icon index corresponds to a local Row X position (feedback-loop free)
     fun indexAt(localX: Float): Int {
         if (items.isEmpty() || rowWidthPx <= 0) return -1
         val clamped = localX.coerceIn(0f, rowWidthPx.toFloat())
@@ -128,8 +164,7 @@ fun FloatingDock(
         return (ratio * items.size).toInt().coerceIn(0, items.lastIndex)
     }
 
-    // Compute resting center X for item index `i` mapped linearly across the live Row width
-    // so resizing siblings never cause feedback jitter/oscillation.
+    // Linearly map resting centers across the live Row width to prevent sibling-resize oscillation.
     fun restingCenterFor(index: Int): Float {
         if (items.isEmpty()) return 0f
         if (rowWidthPx > 0) {
@@ -138,17 +173,23 @@ fun FloatingDock(
         return index * (sizePx + gapPx) + sizePx / 2f
     }
 
+    val effectivePointerX = if (tapPulseIndex in items.indices && !pointerX.isFinite()) {
+        restingCenterFor(tapPulseIndex)
+    } else {
+        pointerX
+    }
+
     Box(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(bottom = 16.dp),
+            .padding(bottom = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .wrapContentWidth()
-                .pointerInput(items.size, padPx, disableMagnification) {
+                .pointerInput(items.size, padHPx, disableMagnification) {
                     var dragged = false
                     var pressStartX = 0f
                     awaitPointerEventScope {
@@ -158,17 +199,18 @@ fun FloatingDock(
                             when (event.type) {
                                 PointerEventType.Enter -> {
                                     if (change != null) {
-                                        pointerX = change.position.x - padPx
+                                        pointerX = change.position.x - padHPx
                                     }
                                 }
                                 PointerEventType.Press -> {
                                     if (change != null) {
                                         dragged = false
+                                        tapPulseIndex = -1
                                         pressStartX = change.position.x
-                                        val localX = change.position.x - padPx
+                                        val localX = change.position.x - padHPx
                                         pointerX = localX
                                         val idx = indexAt(localX)
-                                        if (idx != lastHapticIndex && idx >= 0) {
+                                        if (idx >= 0) {
                                             lastHapticIndex = idx
                                         }
                                     }
@@ -178,7 +220,7 @@ fun FloatingDock(
                                         if (abs(change.position.x - pressStartX) > viewConfiguration.touchSlop) {
                                             dragged = true
                                         }
-                                        val localX = change.position.x - padPx
+                                        val localX = change.position.x - padHPx
                                         pointerX = localX
                                         val idx = indexAt(localX)
                                         if (dragged && idx != lastHapticIndex && idx >= 0) {
@@ -189,20 +231,33 @@ fun FloatingDock(
                                 }
                                 PointerEventType.Release -> {
                                     if (dragged && change != null) {
-                                        val idx = indexAt(change.position.x - padPx)
+                                        val idx = indexAt(change.position.x - padHPx)
                                         if (idx in items.indices) {
                                             items[idx].onClick()
                                         }
                                         change.consume()
+                                        pointerX = Float.POSITIVE_INFINITY
+                                    } else if (change != null) {
+                                        val idx = indexAt(change.position.x - padHPx)
+                                        if (idx in items.indices) {
+                                            tapPulseIndex = idx
+                                            tapPulseNonce++
+                                            pointerX = restingCenterFor(idx)
+                                        } else {
+                                            pointerX = Float.POSITIVE_INFINITY
+                                        }
+                                    } else {
+                                        pointerX = Float.POSITIVE_INFINITY
                                     }
                                     dragged = false
                                     lastHapticIndex = -1
-                                    pointerX = Float.POSITIVE_INFINITY
                                 }
                                 PointerEventType.Exit -> {
                                     dragged = false
                                     lastHapticIndex = -1
-                                    pointerX = Float.POSITIVE_INFINITY
+                                    if (tapPulseIndex == -1) {
+                                        pointerX = Float.POSITIVE_INFINITY
+                                    }
                                 }
                                 else -> Unit
                             }
@@ -210,25 +265,45 @@ fun FloatingDock(
                     }
                 },
         ) {
-            // Rounded-2xl 58dp frosted pill backdrop (matches width of expanding Row dynamically)
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .shadow(
-                        elevation = if (isDark) 10.dp else 4.dp,
-                        shape = glassShape,
-                        ambientColor = Color.Black.copy(alpha = 0.12f),
-                        spotColor = Color.Black.copy(alpha = 0.08f),
-                    )
-                    .clip(glassShape)
-                    .background(glassBg)
-                    .border(width = 1.dp, color = glassBorderColor, shape = glassShape),
-            )
+            // Frosted glass pill backdrop (tracks expanding Row width dynamically)
+            val glassBackdropModifier = Modifier
+                .matchParentSize()
+                .shadow(
+                    elevation = if (isDark) 12.dp else 6.dp,
+                    shape = glassShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
+                )
+                .clip(glassShape)
+                .let { base ->
+                    if (hazeState != null) {
+                        base.hazeEffect(
+                            state = hazeState,
+                            style = HazeStyle(
+                                backgroundColor = cs.background,
+                                blurRadius = 18.dp,
+                                tint = HazeTint(color = glassTintColor),
+                            ),
+                        ) {
+                            noiseFactor = 0.04f
+                        }
+                    } else {
+                        base.background(fallbackBg)
+                    }
+                }
+                .border(width = 1.dp, brush = glassBorderBrush, shape = glassShape)
+
+            Box(modifier = glassBackdropModifier)
 
             Row(
                 modifier = Modifier
-                    .height(58.dp)
-                    .padding(horizontal = dockPadding)
+                    .height(DEFAULT_DOCK_HEIGHT)
+                    .padding(
+                        start = dockPaddingH,
+                        end = dockPaddingH,
+                        top = if (direction == DockDirection.Top) dockPaddingV else 0.dp,
+                        bottom = if (direction == DockDirection.Bottom) dockPaddingV else 0.dp,
+                    )
                     .onSizeChanged { rowWidthPx = it.width }
                     .selectableGroup(),
                 verticalAlignment = verticalAlign,
@@ -237,11 +312,12 @@ fun FloatingDock(
                 items.forEachIndexed { index, item ->
                     DockIcon(
                         item = item,
-                        mouseX = pointerX,
+                        mouseX = effectivePointerX,
                         iconCenterX = restingCenterFor(index),
                         size = iconSize,
                         magnification = iconMagnification,
                         distancePx = distancePx,
+                        direction = direction,
                         disableMagnification = disableMagnification,
                         isDark = isDark,
                         onClick = {
@@ -265,6 +341,7 @@ private fun DockIcon(
     size: Dp,
     magnification: Dp,
     distancePx: Float,
+    direction: DockDirection,
     disableMagnification: Boolean,
     isDark: Boolean,
     onClick: () -> Unit,
@@ -284,20 +361,19 @@ private fun DockIcon(
         }
     }
 
-    // Spring matched to motion/react { mass: 0.1, stiffness: 150, damping: 12 }
-    // (k/m = 1500, damping > critical -> crisp smooth glide with zero bounce)
+    // Playful bouncy spring so icons noticeably pop and settle like a macOS / Magic UI dock
     val scaleSize by animateDpAsState(
         targetValue = targetSize,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 1500f,
+            dampingRatio = 0.56f,
+            stiffness = 620f,
         ),
         label = "dock_icon_size_${item.id}",
     )
 
     val containerBg by animateColorAsState(
         targetValue = if (item.selected) {
-            if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+            if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.09f)
         } else {
             Color.Transparent
         },
@@ -311,31 +387,43 @@ private fun DockIcon(
         label = "dock_icon_tint_${item.id}",
     )
 
-    // Real layout width/height expansion lets neighboring icons push apart smoothly,
-    // and requiredSize allows 60dp height to overflow the 58dp capsule without clipping.
+    val anchorAlign = when (direction) {
+        DockDirection.Top -> Alignment.Top
+        DockDirection.Middle -> Alignment.CenterVertically
+        DockDirection.Bottom -> Alignment.Bottom
+    }
+
+    // Real horizontal layout expansion pushes neighbors apart smoothly while unbounded
+    // vertical anchoring lets magnified icons rise cleanly upward above the capsule.
     Box(
         modifier = Modifier
-            .width(scaleSize)
-            .height(scaleSize)
-            .requiredSize(scaleSize)
-            .clip(CircleShape)
-            .background(containerBg)
-            .selectable(
-                selected = item.selected,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick,
-            )
-            .padding(itemPadding)
-            .testTag("nav_${item.id}"),
+            .width(scaleSize.coerceAtLeast(size))
+            .height(size)
+            .wrapContentHeight(align = anchorAlign, unbounded = true),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (item.selected) item.selectedIcon else item.unselectedIcon,
-            contentDescription = item.label,
-            tint = iconTint,
-            modifier = Modifier.size((scaleSize - itemPadding * 2).coerceAtLeast(18.dp)),
-        )
+        Box(
+            modifier = Modifier
+                .requiredSize(scaleSize.coerceAtLeast(size))
+                .clip(CircleShape)
+                .background(containerBg)
+                .selectable(
+                    selected = item.selected,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = onClick,
+                )
+                .padding(itemPadding)
+                .testTag("nav_${item.id}"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (item.selected) item.selectedIcon else item.unselectedIcon,
+                contentDescription = item.label,
+                tint = iconTint,
+                modifier = Modifier.size((scaleSize - itemPadding * 2).coerceAtLeast(20.dp)),
+            )
+        }
     }
 }

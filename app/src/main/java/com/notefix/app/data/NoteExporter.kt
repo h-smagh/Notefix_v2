@@ -18,6 +18,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -27,12 +28,14 @@ import androidx.core.content.res.ResourcesCompat
 import com.notefix.app.R
 import com.notefix.app.engine.InlineSpan
 import com.notefix.app.engine.NoteBlock
+import com.notefix.app.engine.parseTableCellLines
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Renders structured NoteFix blocks cleanly to multi-page vector PDF documents,
@@ -1185,11 +1188,17 @@ object NoteExporter {
                 is NoteBlock.Table -> {
                     val colCount = max(block.headers.size, block.rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
                     val weights = List(colCount) { col ->
-                        val headerLen = block.headers.getOrNull(col)?.sumOf { it.text.length } ?: 4
+                        val headerLen = block.headers.getOrNull(col)
+                            ?.joinToString("") { it.text }
+                            ?.split('\n')
+                            ?.maxOfOrNull { it.length } ?: 4
                         val maxRowLen = block.rows.maxOfOrNull { row ->
-                            row.getOrNull(col)?.sumOf { it.text.length } ?: 0
+                            row.getOrNull(col)
+                                ?.joinToString("") { it.text }
+                                ?.split('\n')
+                                ?.maxOfOrNull { it.length } ?: 0
                         } ?: 4
-                        max(headerLen, maxRowLen).coerceIn(6, 26).toFloat()
+                        max(headerLen, maxRowLen).coerceIn(6, 30).toFloat()
                     }
                     val totalWeight = weights.sum().coerceAtLeast(1f)
                     val colWidths = weights.map { contentWidth * (it / totalWeight) }
@@ -1203,9 +1212,8 @@ object NoteExporter {
                     val headerAlign = if (isEditorial) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
                     val hasMultilineOrBulletedCells = block.rows.any { row ->
                         row.any { spans ->
-                            val raw = spans.joinToString("") { it.text }.trimStart()
-                            raw.contains('\n') || raw.startsWith("•") || raw.startsWith("◦") ||
-                                raw.startsWith("▪") || raw.startsWith("- ")
+                            val raw = spans.joinToString("") { it.text }
+                            raw.contains('\n') || parseTableCellLines(spans).any { it.marker != null || it.depth > 0 }
                         }
                     }
                     val bodyAlign = if (isEditorial && !hasMultilineOrBulletedCells) {
@@ -1225,7 +1233,14 @@ object NoteExporter {
                         (0 until colCount).map { c ->
                             val cellW = max(1, (colWidths[c] - padH * 2f).toInt())
                             val spans = row.getOrNull(c).orEmpty()
-                            val spanned = buildSpanned(spans, fonts, palette, palette.boldColor)
+                            val spanned = buildTableCellSpanned(
+                                spans = spans,
+                                fonts = fonts,
+                                palette = palette,
+                                strongColor = palette.boldColor,
+                                cellPaint = cellPaint,
+                                scale = scale,
+                            )
                             makeStaticLayout(spanned, cellPaint, cellW, bodyAlign, lineMult = 1.18f)
                         }
                     }
@@ -1498,14 +1513,14 @@ object NoteExporter {
             .setIncludePad(false)
             .build()
 
-    private fun buildSpanned(
+    private fun appendStyledSpans(
+        ssb: SpannableStringBuilder,
         spans: List<InlineSpan>,
         fonts: Fonts,
         palette: PaperPalette,
         strongColor: Int,
         forceBold: Boolean = false,
-    ): CharSequence {
-        val ssb = SpannableStringBuilder()
+    ) {
         for (span in spans) {
             val start = ssb.length
             ssb.append(span.text)
@@ -1534,6 +1549,66 @@ object NoteExporter {
                 ssb.setSpan(FakeBoldSpan(strongColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else if (span.italic) {
                 ssb.setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
+    private fun buildSpanned(
+        spans: List<InlineSpan>,
+        fonts: Fonts,
+        palette: PaperPalette,
+        strongColor: Int,
+        forceBold: Boolean = false,
+    ): CharSequence {
+        val ssb = SpannableStringBuilder()
+        appendStyledSpans(ssb, spans, fonts, palette, strongColor, forceBold)
+        return ssb
+    }
+
+    private fun buildTableCellSpanned(
+        spans: List<InlineSpan>,
+        fonts: Fonts,
+        palette: PaperPalette,
+        strongColor: Int,
+        cellPaint: TextPaint,
+        scale: Float,
+    ): CharSequence {
+        val lines = parseTableCellLines(spans)
+        if (lines.none { it.marker != null || it.depth > 0 }) {
+            return buildSpanned(spans, fonts, palette, strongColor)
+        }
+        val indentStepPx = 11f * scale
+        val ssb = SpannableStringBuilder()
+        lines.forEachIndexed { idx, line ->
+            if (idx > 0) ssb.append('\n')
+            val lineStart = ssb.length
+            val firstMargin = (line.depth * indentStepPx).roundToInt()
+            val restMargin: Int
+            val marker = line.marker
+            if (marker != null) {
+                val markerText = "$marker "
+                val mStart = ssb.length
+                ssb.append(markerText)
+                val mEnd = ssb.length
+                if (line.markerBold) {
+                    ssb.setSpan(StyleSpan(Typeface.BOLD), mStart, mEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(FakeBoldSpan(strongColor), mStart, mEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val measuredMarker = cellPaint.measureText(markerText)
+                val minHang = if (line.isOrdered) 12f * scale else 8.5f * scale
+                restMargin = (firstMargin + max(measuredMarker, minHang)).roundToInt()
+            } else {
+                restMargin = firstMargin
+            }
+            appendStyledSpans(ssb, line.content, fonts, palette, strongColor)
+            val lineEnd = ssb.length
+            if (lineEnd > lineStart && (firstMargin > 0 || restMargin > 0)) {
+                ssb.setSpan(
+                    LeadingMarginSpan.Standard(firstMargin, restMargin),
+                    lineStart,
+                    lineEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
             }
         }
         return ssb

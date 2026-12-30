@@ -16,7 +16,8 @@ object LatexFixer {
     private val SENTINEL_REGEX = Regex("\u0001(?:(?:/?(?:SUP|SUB|B|I|C))|BR)\u0002")
     private val SENTINEL_SUP_REGEX = Regex("\u0001SUP\u0002([^\u0001]*?)\u0001/SUP\u0002")
     private val SENTINEL_SUB_REGEX = Regex("\u0001SUB\u0002([^\u0001]*?)\u0001/SUB\u0002")
-    private val HTML_BR_REGEX = Regex("[ \\t]*<br\\s*/?>[ \\t]*", RegexOption.IGNORE_CASE)
+    private val HTML_BR_REGEX = Regex("[ \\t]*<br\\s*/?>([ \\t]*)", RegexOption.IGNORE_CASE)
+    private val TABLE_LIST_AFTER_BR_REGEX = Regex("^(?:[-*•◦▪]|\\d+[.)]|[a-zA-Z][.)])\\s+")
     private val CMD_REGEX = Regex("^([a-zA-Z]+)")
     private val SINGLE_CMD_REGEX = Regex("^\\\\([a-zA-Z]+|[^a-zA-Z])")
     private val GREEK_NEXT_SINGLE_REGEX = Regex("^[A-Za-z](?:\\b|_|\\^|\\s|$|[^a-zA-Z])")
@@ -560,19 +561,29 @@ object LatexFixer {
 
     private fun stripSentinels(text: String): String = text.replace(SENTINEL_REGEX, "")
 
+    private fun replaceHtmlBreaksPreserveIndent(chunk: String): String =
+        HTML_BR_REGEX.replace(chunk) { match ->
+            val afterWs = match.groupValues[1]
+            val rest = chunk.substring(match.range.last + 1)
+            val preserveIndent = afterWs.contains('\t') ||
+                afterWs.length >= 2 ||
+                (afterWs.isNotEmpty() && TABLE_LIST_AFTER_BR_REGEX.containsMatchIn(rest))
+            if (preserveIndent) "$S_BR$afterWs" else S_BR
+        }
+
     private fun replaceHtmlBreaksOutsideCode(text: String): String {
         val matches = INLINE_CODE_REGEX.findAll(text).toList()
-        if (matches.isEmpty()) return HTML_BR_REGEX.replace(text, S_BR)
+        if (matches.isEmpty()) return replaceHtmlBreaksPreserveIndent(text)
         val sb = StringBuilder()
         var cursor = 0
         for (match in matches) {
             val before = text.substring(cursor, match.range.first)
-            sb.append(HTML_BR_REGEX.replace(before, S_BR))
+            sb.append(replaceHtmlBreaksPreserveIndent(before))
             sb.append(match.value)
             cursor = match.range.last + 1
         }
         if (cursor < text.length) {
-            sb.append(HTML_BR_REGEX.replace(text.substring(cursor), S_BR))
+            sb.append(replaceHtmlBreaksPreserveIndent(text.substring(cursor)))
         }
         return sb.toString()
     }
@@ -747,6 +758,53 @@ object LatexFixer {
                 .replace(INLINE_ITALIC_REGEX) { "${it.groupValues[1]}<em>${it.groupValues[2]}</em>" }
         }
         return materializeSentinelsToHtml(styled)
+    }
+
+    private val HTML_CELL_BULLET_REGEX = Regex("^([-*•◦▪])\\s+(.*)$")
+    private val HTML_CELL_ORDERED_REGEX = Regex("^(\\*\\*(?:\\d+[.)]|[a-zA-Z][.)])\\*\\*|\\d+[.)]|[a-zA-Z][.)])\\s+(.*)$")
+
+    private fun formatTableCellToHtml(text: String): String {
+        if (!text.contains(S_BR) && !text.startsWith("• ") && !text.startsWith("◦ ") &&
+            !text.startsWith("▪ ") && !text.startsWith("- ") && !text.startsWith("* ")
+        ) {
+            return formatInlineMarkdownToHtml(text)
+        }
+        val rawLines = text.split(S_BR)
+        val hasListOrIndent = rawLines.any { line ->
+            val indentCols = getIndentWidth(line)
+            val trimmed = line.trimStart(' ', '\t')
+            indentCols >= 2 || HTML_CELL_BULLET_REGEX.matches(trimmed)
+        }
+        if (!hasListOrIndent) {
+            return formatInlineMarkdownToHtml(text)
+        }
+        return rawLines.joinToString("") { line ->
+            val indentCols = getIndentWidth(line)
+            val depth = (indentCols / 2).coerceIn(0, 4)
+            val trimmed = line.trimStart(' ', '\t')
+            val bulletMatch = HTML_CELL_BULLET_REGEX.find(trimmed)
+            val orderedMatch = if (bulletMatch == null) HTML_CELL_ORDERED_REGEX.find(trimmed) else null
+            when {
+                bulletMatch != null -> {
+                    val rawMarker = bulletMatch.groupValues[1]
+                    val glyph = if (rawMarker == "-" || rawMarker == "*") bulletGlyphForTableDepth(depth) else rawMarker
+                    val body = formatInlineMarkdownToHtml(bulletMatch.groupValues[2])
+                    val padLeft = depth * 14 + 14
+                    "<div style=\"padding-left:${padLeft}px;text-indent:-11px;margin:1px 0;\">$glyph $body</div>"
+                }
+                orderedMatch != null -> {
+                    val marker = formatInlineMarkdownToHtml(orderedMatch.groupValues[1])
+                    val body = formatInlineMarkdownToHtml(orderedMatch.groupValues[2])
+                    val padLeft = depth * 14 + 18
+                    "<div style=\"padding-left:${padLeft}px;text-indent:-15px;margin:1px 0;\">$marker $body</div>"
+                }
+                depth > 0 -> {
+                    val padLeft = depth * 14
+                    "<div style=\"padding-left:${padLeft}px;margin:1px 0;\">${formatInlineMarkdownToHtml(trimmed)}</div>"
+                }
+                else -> "<div>${formatInlineMarkdownToHtml(trimmed)}</div>"
+            }
+        }
     }
 
     private fun formatInlineMarkdownToPlain(text: String): String {
@@ -986,7 +1044,7 @@ object LatexFixer {
                 val theadHtml = "<thead><tr>${procHeaders.joinToString("") { "<th>${formatInlineMarkdownToHtml(it)}</th>" }}</tr></thead>"
                 val tbodyHtml = "<tbody>${
                     procRows.joinToString("") { r ->
-                        "<tr>${r.joinToString("") { "<td>${formatInlineMarkdownToHtml(it)}</td>" }}</tr>"
+                        "<tr>${r.joinToString("") { "<td>${formatTableCellToHtml(it)}</td>" }}</tr>"
                     }
                 }</tbody>"
                 htmlParts.add("<div class=\"table-wrap\"><table>$theadHtml$tbodyHtml</table></div>")
@@ -1041,7 +1099,7 @@ object LatexFixer {
                 val theadHtml = "<thead><tr>${procHeaders.joinToString("") { "<th>${formatInlineMarkdownToHtml(it)}</th>" }}</tr></thead>"
                 val tbodyHtml = "<tbody>${
                     procRows.joinToString("") { r ->
-                        "<tr>${r.joinToString("") { "<td>${formatInlineMarkdownToHtml(it)}</td>" }}</tr>"
+                        "<tr>${r.joinToString("") { "<td>${formatTableCellToHtml(it)}</td>" }}</tr>"
                     }
                 }</tbody>"
                 htmlParts.add("<div class=\"table-wrap\"><table>$theadHtml$tbodyHtml</table></div>")

@@ -139,7 +139,7 @@ fun ConverterScreen(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 112.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 156.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Clean editorial Hero intro

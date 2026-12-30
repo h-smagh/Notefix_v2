@@ -77,6 +77,7 @@ import com.notefix.app.data.PersonalNote
 import com.notefix.app.ui.components.FolderPickerDialog
 import com.notefix.app.ui.theme.LocalNoteFixColors
 import java.text.SimpleDateFormat
+import androidx.compose.ui.unit.Dp
 import java.util.Date
 import java.util.Locale
 
@@ -97,6 +98,7 @@ fun PersonalNotesScreen(
     onOpenExportStudio: (PersonalNote) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    fabBottomPadding: Dp = 92.dp,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -157,7 +159,7 @@ fun PersonalNotesScreen(
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 156.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -382,7 +384,8 @@ fun PersonalNotesScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 18.dp, bottom = 18.dp)
+                .padding(end = 18.dp, bottom = fabBottomPadding)
+                .size(52.dp)
                 .testTag("notes_new_fab"),
         ) {
             Icon(

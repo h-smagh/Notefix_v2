@@ -114,6 +114,8 @@ import com.notefix.app.ui.screens.PersonalNotesScreen
 import com.notefix.app.ui.screens.SettingsScreen
 import com.notefix.app.ui.theme.LocalNoteFixColors
 import com.notefix.app.ui.theme.NoteFixTheme
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -580,6 +582,7 @@ private fun NoteFixApp(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
+                val hazeState = remember { HazeState() }
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useRail) {
                         NavigationRail(
@@ -622,6 +625,7 @@ private fun NoteFixApp(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .hazeSource(state = hazeState)
                             .background(
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     colors = listOf(colors.bgTop, colors.bgBottom),
@@ -688,6 +692,7 @@ private fun NoteFixApp(
                                             viewModel.exportPersonalNote(note.title, note.content)
                                         },
                                         onShowMessage = showMessage,
+                                        fabBottomPadding = if (useRail) 20.dp else 92.dp,
                                     )
                                 }
 
@@ -704,7 +709,7 @@ private fun NoteFixApp(
                     }
                 }
 
-                // Floating magnifying Dock on phones
+                // Floating frosted-glass magnifying Dock on phones
                 if (!useRail) {
                     val dockItems = NavItems.map { item ->
                         DockDestination(
@@ -718,11 +723,12 @@ private fun NoteFixApp(
                     }
                     FloatingDock(
                         items = dockItems,
+                        hazeState = hazeState,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
 
-                // Plus (+) FAB on bottom right of Home page to create a new note
+                // Compact Plus (+) FAB positioned cleanly above the dock on Home
                 if (state.currentTab == AppTab.CONVERTER) {
                     FloatingActionButton(
                         onClick = { viewModel.openNewPersonalNote() },
@@ -736,7 +742,8 @@ private fun NoteFixApp(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .navigationBarsPadding()
-                            .padding(end = 18.dp, bottom = if (useRail) 20.dp else 18.dp)
+                            .padding(end = 18.dp, bottom = if (useRail) 20.dp else 92.dp)
+                            .size(52.dp)
                             .testTag("home_new_note_fab"),
                     ) {
                         Icon(
