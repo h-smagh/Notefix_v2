@@ -459,7 +459,7 @@ private fun InputEditorPane(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 196.dp, max = 340.dp)
+                            .heightIn(min = 196.dp, max = 520.dp)
                             .verticalScroll(rememberScrollState())
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },

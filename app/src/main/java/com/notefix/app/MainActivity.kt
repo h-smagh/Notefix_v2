@@ -64,9 +64,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -74,7 +71,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -550,7 +546,7 @@ private fun NoteFixApp(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 760.dp
+        val isWideScreen = maxWidth >= 760.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -559,7 +555,7 @@ private fun NoteFixApp(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = if (!useRail) Modifier.padding(bottom = 90.dp) else Modifier,
+                    modifier = Modifier.padding(bottom = 90.dp),
                 )
             },
             topBar = {
@@ -583,55 +579,16 @@ private fun NoteFixApp(
                     .padding(innerPadding),
             ) {
                 val hazeState = remember { HazeState() }
-                Row(modifier = Modifier.fillMaxSize()) {
-                    if (useRail) {
-                        NavigationRail(
-                            containerColor = colors.headerSurface,
-                            modifier = Modifier.fillMaxHeight(),
-                        ) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            NavItems.forEach { item ->
-                                val selected = state.currentTab == item.tab
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(item.tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes),
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(item.labelRes),
-                                            maxLines = 1,
-                                        )
-                                    },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = cs.onPrimaryContainer,
-                                        selectedTextColor = cs.onPrimaryContainer,
-                                        indicatorColor = cs.primaryContainer,
-                                        unselectedIconColor = cs.onSurfaceVariant,
-                                        unselectedTextColor = cs.onSurfaceVariant,
-                                    ),
-                                    modifier = Modifier.testTag("rail_${item.tab.name.lowercase()}"),
-                                )
-                            }
-                        }
-                        VerticalDivider(color = cs.outline, thickness = 1.dp)
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .hazeSource(state = hazeState)
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    colors = listOf(colors.bgTop, colors.bgBottom),
-                                )
-                            ),
-                    ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                colors = listOf(colors.bgTop, colors.bgBottom),
+                            )
+                        ),
+                ) {
                         Crossfade(
                             targetState = state.currentTab,
                             label = "tab_crossfade",
@@ -692,7 +649,7 @@ private fun NoteFixApp(
                                             viewModel.exportPersonalNote(note.title, note.content)
                                         },
                                         onShowMessage = showMessage,
-                                        fabBottomPadding = if (useRail) 20.dp else 92.dp,
+                                        fabBottomPadding = if (isWideScreen) 18.dp else 92.dp,
                                     )
                                 }
 
@@ -706,29 +663,26 @@ private fun NoteFixApp(
                                 )
                             }
                         }
-                    }
                 }
 
-                // Floating frosted-glass magnifying Dock on phones
-                if (!useRail) {
-                    val dockItems = NavItems.map { item ->
-                        DockDestination(
-                            id = item.tab.name.lowercase(),
-                            label = stringResource(item.labelRes),
-                            selectedIcon = item.selectedIcon,
-                            unselectedIcon = item.unselectedIcon,
-                            selected = state.currentTab == item.tab,
-                            onClick = { viewModel.selectTab(item.tab) },
-                        )
-                    }
-                    FloatingDock(
-                        items = dockItems,
-                        hazeState = hazeState,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                // Floating liquid-glass magnifying Dock on both phones and tablets
+                val dockItems = NavItems.map { item ->
+                    DockDestination(
+                        id = item.tab.name.lowercase(),
+                        label = stringResource(item.labelRes),
+                        selectedIcon = item.selectedIcon,
+                        unselectedIcon = item.unselectedIcon,
+                        selected = state.currentTab == item.tab,
+                        onClick = { viewModel.selectTab(item.tab) },
                     )
                 }
+                FloatingDock(
+                    items = dockItems,
+                    hazeState = hazeState,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
 
-                // Compact Plus (+) FAB positioned cleanly above the dock on Home
+                // Compact Plus (+) FAB on Home (bottom-right on tablets, above dock on phones)
                 if (state.currentTab == AppTab.CONVERTER) {
                     FloatingActionButton(
                         onClick = { viewModel.openNewPersonalNote() },
@@ -742,7 +696,10 @@ private fun NoteFixApp(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .navigationBarsPadding()
-                            .padding(end = 18.dp, bottom = if (useRail) 20.dp else 92.dp)
+                            .padding(
+                                end = if (isWideScreen) 24.dp else 18.dp,
+                                bottom = if (isWideScreen) 18.dp else 92.dp,
+                            )
                             .size(52.dp)
                             .testTag("home_new_note_fab"),
                     ) {
