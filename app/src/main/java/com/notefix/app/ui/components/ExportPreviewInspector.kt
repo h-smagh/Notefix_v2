@@ -1,6 +1,9 @@
 package com.notefix.app.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,11 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -60,6 +65,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -69,45 +76,61 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.notefix.app.ui.theme.JetBrainsMonoFamily
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Renders an export preview bitmap with an interactive optical magnifying glass loupe.
- * Supports both touch drag (offset upward so your finger never blocks the text) and
- * stylus / mouse hover (centered cleanly under the cursor).
+ * Native Jetpack Compose port of the Magic UI / Aceternity `Lens` component:
+ * - Default `zoomFactor = 2f`, `lensSize = 150.dp`, `ariaLabel = "Zoom Area"`
+ * - Reveals the zoomed region **in place** directly under the pointer inside a crisp
+ *   circular mask (no offset grey loupe, no crosshair clutter, no dark zoom badge)
+ * - Auto-activates immediately on mouse / S Pen hover even when [loupeEnabled] is false
+ * - When [loupeEnabled] is true, touch dragging also moves the lens smoothly
+ * - Smooth enter/exit scale & opacity animation (`0.58 -> 1.0 -> 0.8`)
  */
 @Composable
 fun MagnifyingPreviewImage(
     bitmap: Bitmap,
     contentDescription: String,
     loupeEnabled: Boolean,
-    loupeZoom: Float = 2.5f,
-    loupeDiameter: Dp = 144.dp,
+    loupeZoom: Float = 2f,
+    loupeDiameter: Dp = 150.dp,
     onTapWhenLoupeOff: (() -> Unit)? = null,
     imageModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val diameterPx = with(density) { loupeDiameter.toPx() }
-    val radiusPx = diameterPx / 2f
-    val touchLiftPx = with(density) { 26.dp.toPx() }
+    val baseRadiusPx = diameterPx / 2f
 
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    var pointerPos by remember { mutableStateOf<Offset?>(null) }
-    var isTouchPointer by remember { mutableStateOf(false) }
+    var lastPointerPos by remember { mutableStateOf(Offset.Zero) }
+    var isLensVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(loupeEnabled) {
         if (!loupeEnabled) {
-            pointerPos = null
+            isLensVisible = false
         }
     }
+
+    val lensAlpha by animateFloatAsState(
+        targetValue = if (isLensVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isLensVisible) 180 else 160, easing = FastOutSlowInEasing),
+        label = "lens_alpha",
+    )
+    val lensScale by animateFloatAsState(
+        targetValue = if (isLensVisible) 1f else 0.72f,
+        animationSpec = tween(durationMillis = if (isLensVisible) 220 else 170, easing = FastOutSlowInEasing),
+        label = "lens_scale",
+    )
 
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
 
     Box(
         modifier = modifier
             .onSizeChanged { boxSize = it }
+            .semantics { this.contentDescription = if (loupeEnabled) "Zoom Area" else contentDescription }
             .let { base ->
                 if (!loupeEnabled && onTapWhenLoupeOff != null) {
                     base.clickable(onClick = onTapWhenLoupeOff)
@@ -116,32 +139,42 @@ fun MagnifyingPreviewImage(
                 }
             }
             .pointerInput(loupeEnabled, bitmap) {
-                if (!loupeEnabled) return@pointerInput
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull()
+                        val change = event.changes.firstOrNull() ?: continue
+                        val isHoverPointer = change.type == PointerType.Mouse || change.type == PointerType.Stylus
                         when (event.type) {
-                            PointerEventType.Enter,
-                            PointerEventType.Press,
-                            PointerEventType.Move,
-                            -> {
-                                if (change != null) {
-                                    isTouchPointer = change.type == PointerType.Touch
-                                    pointerPos = change.position
-                                    if (event.type == PointerEventType.Move && change.pressed) {
-                                        change.consume()
-                                    }
+                            PointerEventType.Enter -> {
+                                if (isHoverPointer || loupeEnabled) {
+                                    lastPointerPos = change.position
+                                    isLensVisible = true
+                                }
+                            }
+                            PointerEventType.Press -> {
+                                if (loupeEnabled) {
+                                    lastPointerPos = change.position
+                                    isLensVisible = true
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                if (isHoverPointer) {
+                                    lastPointerPos = change.position
+                                    isLensVisible = true
+                                    if (loupeEnabled && change.pressed) change.consume()
+                                } else if (loupeEnabled && change.pressed) {
+                                    lastPointerPos = change.position
+                                    isLensVisible = true
+                                    change.consume()
                                 }
                             }
                             PointerEventType.Release -> {
-                                // Keep loupe visible while hovering with stylus/mouse, hide after touch lift
-                                if (isTouchPointer) {
-                                    pointerPos = null
+                                if (!isHoverPointer) {
+                                    isLensVisible = false
                                 }
                             }
                             PointerEventType.Exit -> {
-                                pointerPos = null
+                                isLensVisible = false
                             }
                             else -> Unit
                         }
@@ -160,8 +193,7 @@ fun MagnifyingPreviewImage(
                 .then(imageModifier),
         )
 
-        val activePos = pointerPos
-        if (loupeEnabled && activePos != null && boxSize.width > 0 && boxSize.height > 0 &&
+        if (lensAlpha > 0.01f && boxSize.width > 0 && boxSize.height > 0 &&
             bitmap.width > 0 && bitmap.height > 0 && !bitmap.isRecycled
         ) {
             val boxW = boxSize.width.toFloat()
@@ -174,134 +206,100 @@ fun MagnifyingPreviewImage(
             val drawnLeft = (boxW - drawnW) / 2f
             val drawnTop = (boxH - drawnH) / 2f
 
-            val bmpX = ((activePos.x - drawnLeft) / fitScale).coerceIn(0f, bmpW - 1f)
-            val bmpY = ((activePos.y - drawnTop) / fitScale).coerceIn(0f, bmpH - 1f)
-
-            val lensCenterX = activePos.x.coerceIn(radiusPx * 0.35f, (boxW - radiusPx * 0.35f).coerceAtLeast(radiusPx * 0.35f))
-            val lensCenterY = if (isTouchPointer) {
-                (activePos.y - radiusPx - touchLiftPx).coerceAtLeast(radiusPx * 0.4f)
-            } else {
-                activePos.y.coerceIn(radiusPx * 0.35f, (boxH - radiusPx * 0.35f).coerceAtLeast(radiusPx * 0.35f))
-            }
-
-            OpticalMagnifyingLoupe(
-                imageBitmap = imageBitmap,
-                bmpWidth = bmpW,
-                bmpHeight = bmpH,
-                centerBmpX = bmpX,
-                centerBmpY = bmpY,
-                fitScale = fitScale,
-                zoom = loupeZoom,
-                diameter = loupeDiameter,
-                diameterPx = diameterPx,
+            // In-place circular Lens mask centered directly at the pointer (matches Magic UI `Lens`)
+            Canvas(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset {
-                        IntOffset(
-                            x = (lensCenterX - radiusPx).roundToInt(),
-                            y = (lensCenterY - radiusPx).roundToInt(),
-                        )
-                    },
-            )
-        }
-    }
-}
+                    .fillMaxSize()
+                    .then(imageModifier),
+            ) {
+                val radius = baseRadiusPx * lensScale
+                if (radius <= 1f) return@Canvas
 
-@Composable
-private fun OpticalMagnifyingLoupe(
-    imageBitmap: androidx.compose.ui.graphics.ImageBitmap,
-    bmpWidth: Float,
-    bmpHeight: Float,
-    centerBmpX: Float,
-    centerBmpY: Float,
-    fitScale: Float,
-    zoom: Float,
-    diameter: Dp,
-    diameterPx: Float,
-    modifier: Modifier = Modifier,
-) {
-    val srcHalfW = (diameterPx / (fitScale * zoom)) / 2f
-    val srcHalfH = (diameterPx / (fitScale * zoom)) / 2f
+                val center = Offset(
+                    x = lastPointerPos.x.coerceIn(0f, size.width),
+                    y = lastPointerPos.y.coerceIn(0f, size.height),
+                )
+                val ovalRect = Rect(
+                    left = center.x - radius,
+                    top = center.y - radius,
+                    right = center.x + radius,
+                    bottom = center.y + radius,
+                )
+                val lensPath = Path().apply { addOval(ovalRect) }
 
-    Box(
-        modifier = modifier
-            .size(diameter)
-            .shadow(elevation = 16.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.45f))
-            .clip(CircleShape)
-            .background(Color(0xFFF5F4F0))
-            .border(width = 2.dp, color = Color.White.copy(alpha = 0.92f), shape = CircleShape)
-            .border(width = 0.75.dp, color = Color.Black.copy(alpha = 0.25f), shape = CircleShape),
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val srcLeft = centerBmpX - srcHalfW
-            val srcTop = centerBmpY - srcHalfH
-            val srcRight = centerBmpX + srcHalfW
-            val srcBottom = centerBmpY + srcHalfH
+                clipPath(lensPath) {
+                    // Clean paper backdrop inside lens when zoomed near page corners
+                    drawRect(
+                        color = Color(0xFFF6F5F1).copy(alpha = lensAlpha),
+                        topLeft = ovalRect.topLeft,
+                        size = ovalRect.size,
+                    )
 
-            val clampedLeft = srcLeft.coerceIn(0f, bmpWidth)
-            val clampedTop = srcTop.coerceIn(0f, bmpHeight)
-            val clampedRight = srcRight.coerceIn(0f, bmpWidth)
-            val clampedBottom = srcBottom.coerceIn(0f, bmpHeight)
+                    val bmpCenterX = (center.x - drawnLeft) / fitScale
+                    val bmpCenterY = (center.y - drawnTop) / fitScale
 
-            val srcSpanW = (srcRight - srcLeft).coerceAtLeast(1f)
-            val srcSpanH = (srcBottom - srcTop).coerceAtLeast(1f)
+                    val srcHalfW = radius / (fitScale * loupeZoom)
+                    val srcHalfH = radius / (fitScale * loupeZoom)
 
-            val dstLeft = ((clampedLeft - srcLeft) / srcSpanW * size.width).roundToInt()
-            val dstTop = ((clampedTop - srcTop) / srcSpanH * size.height).roundToInt()
-            val dstRight = ((clampedRight - srcLeft) / srcSpanW * size.width).roundToInt()
-            val dstBottom = ((clampedBottom - srcTop) / srcSpanH * size.height).roundToInt()
+                    val srcLeft = bmpCenterX - srcHalfW
+                    val srcTop = bmpCenterY - srcHalfH
+                    val srcRight = bmpCenterX + srcHalfW
+                    val srcBottom = bmpCenterY + srcHalfH
 
-            val maxBmpW = imageBitmap.width.coerceAtLeast(1)
-            val maxBmpH = imageBitmap.height.coerceAtLeast(1)
-            val srcX = clampedLeft.roundToInt().coerceIn(0, maxBmpW - 1)
-            val srcY = clampedTop.roundToInt().coerceIn(0, maxBmpH - 1)
-            val srcW = (clampedRight.roundToInt() - srcX).coerceIn(1, maxBmpW - srcX)
-            val srcH = (clampedBottom.roundToInt() - srcY).coerceIn(1, maxBmpH - srcY)
-            val dstW = (dstRight - dstLeft).coerceAtLeast(1)
-            val dstH = (dstBottom - dstTop).coerceAtLeast(1)
+                    val clampedLeft = srcLeft.coerceIn(0f, bmpW)
+                    val clampedTop = srcTop.coerceIn(0f, bmpH)
+                    val clampedRight = srcRight.coerceIn(0f, bmpW)
+                    val clampedBottom = srcBottom.coerceIn(0f, bmpH)
 
-            drawImage(
-                image = imageBitmap,
-                srcOffset = IntOffset(srcX, srcY),
-                srcSize = IntSize(srcW, srcH),
-                dstOffset = IntOffset(dstLeft, dstTop),
-                dstSize = IntSize(dstW, dstH),
-                filterQuality = FilterQuality.High,
-            )
+                    val maxBmpW = imageBitmap.width.coerceAtLeast(1)
+                    val maxBmpH = imageBitmap.height.coerceAtLeast(1)
+                    val srcX = clampedLeft.roundToInt().coerceIn(0, maxBmpW - 1)
+                    val srcY = clampedTop.roundToInt().coerceIn(0, maxBmpH - 1)
+                    val srcW = (clampedRight.roundToInt() - srcX).coerceIn(1, maxBmpW - srcX)
+                    val srcH = (clampedBottom.roundToInt() - srcY).coerceIn(1, maxBmpH - srcY)
 
-            // Faint precision center crosshair ticks
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val tick = 5.dp.toPx()
-            val crossColor = Color.Black.copy(alpha = 0.22f)
-            drawLine(crossColor, Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = 1.dp.toPx())
-            drawLine(crossColor, Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = 1.dp.toPx())
-        }
+                    val spanW = (srcRight - srcLeft).coerceAtLeast(1f)
+                    val spanH = (srcBottom - srcTop).coerceAtLeast(1f)
+                    val dstLeft = (ovalRect.left + (clampedLeft - srcLeft) / spanW * ovalRect.width).roundToInt()
+                    val dstTop = (ovalRect.top + (clampedTop - srcTop) / spanH * ovalRect.height).roundToInt()
+                    val dstRight = (ovalRect.left + (clampedRight - srcLeft) / spanW * ovalRect.width).roundToInt()
+                    val dstBottom = (ovalRect.top + (clampedBottom - srcTop) / spanH * ovalRect.height).roundToInt()
+                    val dstW = (dstRight - dstLeft).coerceAtLeast(1)
+                    val dstH = (dstBottom - dstTop).coerceAtLeast(1)
 
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC1A1917),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 8.dp),
-        ) {
-            val zoomLabel = if (zoom % 1f == 0f) "${zoom.toInt()}×" else "${zoom}×"
-            Text(
-                text = zoomLabel,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFECEAE4),
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
+                    drawImage(
+                        image = imageBitmap,
+                        srcOffset = IntOffset(srcX, srcY),
+                        srcSize = IntSize(srcW, srcH),
+                        dstOffset = IntOffset(dstLeft, dstTop),
+                        dstSize = IntSize(dstW, dstH),
+                        alpha = lensAlpha,
+                        filterQuality = FilterQuality.High,
+                    )
+                }
+
+                // Subtle clean edge ring so the circular lens boundary is easy to track
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.18f * lensAlpha),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.65f * lensAlpha),
+                    radius = (radius - 1.dp.toPx()).coerceAtLeast(1f),
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
         }
     }
 }
 
 /**
  * Fullscreen interactive inspector for Export Studio previews with:
- * - Pinch-to-zoom (1×–5×), double-tap zoom (1× ↔ 2.5×), and clamped drag panning
- * - Toggleable optical magnifying glass loupe (2.5× / 3.5× / 5×) supporting touch + hover
+ * - Pinch-to-zoom (1×–5×), double-tap zoom (1× ↔ 2×), and clamped drag panning
+ * - In-place Magic UI `Lens` mode (`2×`, `3×`, `4×`) supporting touch drag and hover
  * - Prev/Next navigation for paged PDF and PNG Card exports
  */
 @Composable
@@ -317,7 +315,7 @@ fun ExportFullscreenInspectorDialog(
     onDismiss: () -> Unit,
 ) {
     var loupeEnabled by remember { mutableStateOf(false) }
-    var loupeZoom by remember { mutableFloatStateOf(2.5f) }
+    var loupeZoom by remember { mutableFloatStateOf(2f) }
     var scale by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -410,12 +408,12 @@ fun ExportFullscreenInspectorDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Search,
-                            contentDescription = "Toggle magnifying glass",
+                            contentDescription = "Toggle Zoom Area lens",
                             tint = if (loupeEnabled) Color(0xFF1A1917) else Color(0xFFECEAE4),
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (loupeEnabled) "Loupe on" else "Loupe",
+                            text = if (loupeEnabled) "Lens on" else "Lens",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (loupeEnabled) Color(0xFF1A1917) else Color(0xFFECEAE4),
@@ -459,7 +457,7 @@ fun ExportFullscreenInspectorDialog(
                                                 scale = 1f
                                                 pan = Offset.Zero
                                             } else {
-                                                scale = 2.5f
+                                                scale = 2f
                                                 pan = Offset.Zero
                                             }
                                         },
@@ -487,7 +485,7 @@ fun ExportFullscreenInspectorDialog(
                         contentDescription = "$title fullscreen preview",
                         loupeEnabled = loupeEnabled,
                         loupeZoom = loupeZoom,
-                        loupeDiameter = 168.dp,
+                        loupeDiameter = 172.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -542,9 +540,8 @@ fun ExportFullscreenInspectorDialog(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        listOf(2.5f, 3.5f, 5f).forEach { level ->
+                        listOf(2f, 3f, 4f).forEach { level ->
                             val selected = loupeZoom == level
-                            val label = if (level % 1f == 0f) "${level.toInt()}×" else "${level}×"
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
@@ -553,7 +550,7 @@ fun ExportFullscreenInspectorDialog(
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) {
                                 Text(
-                                    text = label,
+                                    text = "${level.toInt()}×",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -573,14 +570,14 @@ fun ExportFullscreenInspectorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         listOf(1f, 2f, 3f).forEach { level ->
-                            val selected = kotlin.math.abs(scale - level) < 0.2f
+                            val selected = abs(scale - level) < 0.2f
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) Color(0xFFECEAE4) else Color.Transparent)
                                     .clickable {
                                         scale = level
-                                        if (level <= 1.01f) pan = Offset.Zero else pan = clampPan(pan, level)
+                                        pan = if (level <= 1.01f) Offset.Zero else clampPan(pan, level)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) {

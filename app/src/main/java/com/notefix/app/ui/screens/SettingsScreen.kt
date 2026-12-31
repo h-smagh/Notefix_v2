@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusWeak
+import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FormatBold
@@ -55,8 +56,10 @@ import com.notefix.app.ui.theme.LocalNoteFixColors
 fun SettingsScreen(
     options: FixOptions,
     themeTransitionFromCenter: Boolean,
+    verticalDockOnWide: Boolean,
     onChangeOptions: (FixOptions) -> Unit,
     onToggleTransitionFromCenter: (Boolean) -> Unit,
+    onToggleVerticalDock: (Boolean) -> Unit,
     onResetOptions: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -255,6 +258,34 @@ fun SettingsScreen(
                         testTag = "opt_transition_center",
                         onToggle = {
                             onToggleTransitionFromCenter(!themeTransitionFromCenter)
+                        },
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_section_navigation),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.surface,
+                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, cs.outline),
+                ) {
+                    SettingToggleRow(
+                        icon = Icons.Outlined.ViewSidebar,
+                        title = stringResource(R.string.settings_vertical_dock),
+                        description = stringResource(R.string.settings_vertical_dock_desc),
+                        checked = verticalDockOnWide,
+                        testTag = "opt_vertical_dock",
+                        onToggle = {
+                            onToggleVerticalDock(!verticalDockOnWide)
                         },
                     )
                 }

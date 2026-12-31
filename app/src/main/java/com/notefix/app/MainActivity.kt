@@ -100,6 +100,7 @@ import com.notefix.app.ui.AppOverlay
 import com.notefix.app.ui.AppTab
 import com.notefix.app.ui.NoteFixViewModel
 import com.notefix.app.ui.components.DockDestination
+import com.notefix.app.ui.components.DockOrientation
 import com.notefix.app.ui.components.FloatingDock
 import com.notefix.app.ui.components.ThemeRevealController
 import com.notefix.app.ui.components.ThemeRevealHost
@@ -547,6 +548,7 @@ private fun NoteFixApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 760.dp
+        val useVerticalDock = isWideScreen && state.verticalDockOnWide
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -555,7 +557,10 @@ private fun NoteFixApp(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = 90.dp),
+                    modifier = Modifier.padding(
+                        start = if (useVerticalDock) 96.dp else 0.dp,
+                        bottom = if (useVerticalDock) 20.dp else 90.dp,
+                    ),
                 )
             },
             topBar = {
@@ -589,83 +594,88 @@ private fun NoteFixApp(
                             )
                         ),
                 ) {
-                        Crossfade(
-                            targetState = state.currentTab,
-                            label = "tab_crossfade",
-                        ) { tab ->
-                            when (tab) {
-                                AppTab.CONVERTER -> {
-                                    val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
-                                    val clearedMsg = stringResource(R.string.snackbar_cleared_input)
-                                    ConverterScreen(
-                                        state = state,
-                                        onChangeInput = viewModel::updateInput,
-                                        onClearInput = {
-                                            val previous = state.rawInput
-                                            viewModel.clearInput()
-                                            if (previous.isNotBlank()) {
-                                                showUndoMessage(clearedMsg) {
-                                                    viewModel.updateInput(previous)
-                                                }
+                    Crossfade(
+                        targetState = state.currentTab,
+                        label = "tab_crossfade",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = if (useVerticalDock) 96.dp else 0.dp),
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.CONVERTER -> {
+                                val savedToNotesMsg = stringResource(R.string.snackbar_saved_to_notes)
+                                val clearedMsg = stringResource(R.string.snackbar_cleared_input)
+                                ConverterScreen(
+                                    state = state,
+                                    onChangeInput = viewModel::updateInput,
+                                    onClearInput = {
+                                        val previous = state.rawInput
+                                        viewModel.clearInput()
+                                        if (previous.isNotBlank()) {
+                                            showUndoMessage(clearedMsg) {
+                                                viewModel.updateInput(previous)
                                             }
-                                        },
-                                        onSelectOutputMode = viewModel::setOutputMode,
-                                        onSelectOutputViewMode = viewModel::setOutputViewMode,
-                                        onOpenEditor = viewModel::openEditor,
-                                        onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
-                                        onSaveToNotes = {
-                                            if (viewModel.saveConverterToPersonalNotes() != null) {
-                                                showMessage(savedToNotesMsg)
-                                            }
-                                        },
-                                        onShare = sharePrimary,
-                                        onShowMessage = showMessage,
-                                    )
-                                }
-
-                                AppTab.NOTES -> {
-                                    val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
-                                    val deletedNoteMsg = stringResource(R.string.snackbar_note_deleted)
-                                    PersonalNotesScreen(
-                                        notes = state.personalNotes,
-                                        onCreateNote = { initialFolder -> viewModel.openNewPersonalNote(initialFolder) },
-                                        onOpenNote = viewModel::openPersonalNote,
-                                        onTogglePin = viewModel::togglePinPersonalNote,
-                                        onUpdateFolder = viewModel::updatePersonalNoteFolder,
-                                        onDeleteNote = { id ->
-                                            val deleted = viewModel.deletePersonalNote(id)
-                                            if (deleted != null) {
-                                                showUndoMessage(deletedNoteMsg) {
-                                                    viewModel.restorePersonalNote(deleted)
-                                                    showMessage(noteRestoredMsg)
-                                                }
-                                            }
-                                        },
-                                        onSendToHome = { note ->
-                                            viewModel.sendPersonalNoteToHome(note.title, note.content)
-                                            showMessage(sentHomeMsg)
-                                        },
-                                        onOpenExportStudio = { note ->
-                                            viewModel.exportPersonalNote(note.title, note.content)
-                                        },
-                                        onShowMessage = showMessage,
-                                        fabBottomPadding = if (isWideScreen) 18.dp else 92.dp,
-                                    )
-                                }
-
-                                AppTab.SETTINGS -> SettingsScreen(
-                                    options = state.options,
-                                    themeTransitionFromCenter = state.themeTransitionFromCenter,
-                                    onChangeOptions = viewModel::updateOptions,
-                                    onToggleTransitionFromCenter = viewModel::setThemeTransitionFromCenter,
-                                    onResetOptions = viewModel::resetOptions,
+                                        }
+                                    },
+                                    onSelectOutputMode = viewModel::setOutputMode,
+                                    onSelectOutputViewMode = viewModel::setOutputViewMode,
+                                    onOpenEditor = viewModel::openEditor,
+                                    onOpenExportStudio = { viewModel.openExportStudio(fromEditor = false) },
+                                    onSaveToNotes = {
+                                        if (viewModel.saveConverterToPersonalNotes() != null) {
+                                            showMessage(savedToNotesMsg)
+                                        }
+                                    },
+                                    onShare = sharePrimary,
                                     onShowMessage = showMessage,
                                 )
                             }
+
+                            AppTab.NOTES -> {
+                                val sentHomeMsg = stringResource(R.string.snackbar_note_sent_home)
+                                val deletedNoteMsg = stringResource(R.string.snackbar_note_deleted)
+                                PersonalNotesScreen(
+                                    notes = state.personalNotes,
+                                    onCreateNote = { initialFolder -> viewModel.openNewPersonalNote(initialFolder) },
+                                    onOpenNote = viewModel::openPersonalNote,
+                                    onTogglePin = viewModel::togglePinPersonalNote,
+                                    onUpdateFolder = viewModel::updatePersonalNoteFolder,
+                                    onDeleteNote = { id ->
+                                        val deleted = viewModel.deletePersonalNote(id)
+                                        if (deleted != null) {
+                                            showUndoMessage(deletedNoteMsg) {
+                                                viewModel.restorePersonalNote(deleted)
+                                                showMessage(noteRestoredMsg)
+                                            }
+                                        }
+                                    },
+                                    onSendToHome = { note ->
+                                        viewModel.sendPersonalNoteToHome(note.title, note.content)
+                                        showMessage(sentHomeMsg)
+                                    },
+                                    onOpenExportStudio = { note ->
+                                        viewModel.exportPersonalNote(note.title, note.content)
+                                    },
+                                    onShowMessage = showMessage,
+                                    fabBottomPadding = if (isWideScreen) 18.dp else 92.dp,
+                                )
+                            }
+
+                            AppTab.SETTINGS -> SettingsScreen(
+                                options = state.options,
+                                themeTransitionFromCenter = state.themeTransitionFromCenter,
+                                verticalDockOnWide = state.verticalDockOnWide,
+                                onChangeOptions = viewModel::updateOptions,
+                                onToggleTransitionFromCenter = viewModel::setThemeTransitionFromCenter,
+                                onToggleVerticalDock = viewModel::setVerticalDockOnWide,
+                                onResetOptions = viewModel::resetOptions,
+                                onShowMessage = showMessage,
+                            )
                         }
+                    }
                 }
 
-                // Floating liquid-glass magnifying Dock on both phones and tablets
+                // Floating liquid-glass magnifying Dock (vertical on left when enabled on wide screens)
                 val dockItems = NavItems.map { item ->
                     DockDestination(
                         id = item.tab.name.lowercase(),
@@ -679,7 +689,10 @@ private fun NoteFixApp(
                 FloatingDock(
                     items = dockItems,
                     hazeState = hazeState,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    orientation = if (useVerticalDock) DockOrientation.Vertical else DockOrientation.Horizontal,
+                    modifier = Modifier.align(
+                        if (useVerticalDock) Alignment.CenterStart else Alignment.BottomCenter,
+                    ),
                 )
 
                 // Compact Plus (+) FAB on Home (bottom-right on tablets, above dock on phones)

@@ -385,7 +385,7 @@ fun ExportStudioScreen(
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
-                                            text = if (inlineLoupeEnabled) "Loupe on" else "Loupe",
+                                            text = if (inlineLoupeEnabled) "Lens on" else "Lens",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = if (inlineLoupeEnabled) cs.onPrimary else cs.onSurfaceVariant,
                                             maxLines = 1,
@@ -478,7 +478,7 @@ fun ExportStudioScreen(
                                                         bitmap = bmp,
                                                         contentDescription = "$counterLabel ${pageIdx + 1} preview",
                                                         loupeEnabled = inlineLoupeEnabled,
-                                                        loupeZoom = 2.5f,
+                                                        loupeZoom = 2f,
                                                         onTapWhenLoupeOff = { showFullscreenInspector = true },
                                                         imageModifier = Modifier
                                                             .shadow(10.dp, RoundedCornerShape(10.dp))
@@ -588,7 +588,7 @@ fun ExportStudioScreen(
                                             bitmap = bmp,
                                             contentDescription = stringResource(R.string.cd_image_preview),
                                             loupeEnabled = inlineLoupeEnabled,
-                                            loupeZoom = 2.5f,
+                                            loupeZoom = 2f,
                                             onTapWhenLoupeOff = { showFullscreenInspector = true },
                                             imageModifier = Modifier
                                                 .shadow(10.dp, RoundedCornerShape(10.dp))

@@ -67,6 +67,11 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+enum class DockOrientation {
+    Horizontal,
+    Vertical,
+}
+
 data class DockDestination(
     val id: String,
     val label: String,
@@ -77,15 +82,22 @@ data class DockDestination(
 )
 
 // Concentric pill proportions:
-// Resting: item 72x52 (r=26), uniform 6dp padding -> outer 236x64 (r=32 = 26+6).
-// Peak zoom: item 98x60 (r=30), uniform 6dp padding -> outer ~286x72 (r=36 = 30+6).
+// Horizontal resting: item 72x52 (r=26), pad 6dp -> outer 236x64 (r=32). Peak: 98x60 -> ~286x72.
+// Vertical resting:   item 64x64 (r=32), pad 6dp -> outer 76x212 (r=38). Peak: 74x84 -> ~86x260.
 private val DEFAULT_DISTANCE = 140.dp
 private val DOCK_PAD = 6.dp
 private val DOCK_GAP = 4.dp
-private val BASE_ITEM_WIDTH = 72.dp
-private val MAX_ITEM_WIDTH = 98.dp
-private val BASE_ITEM_HEIGHT = 52.dp
-private val MAX_ITEM_HEIGHT = 60.dp
+
+private val H_BASE_MAIN = 72.dp
+private val H_MAX_MAIN = 98.dp
+private val H_BASE_CROSS = 52.dp
+private val H_MAX_CROSS = 60.dp
+
+private val V_BASE_MAIN = 64.dp
+private val V_MAX_MAIN = 84.dp
+private val V_BASE_CROSS = 64.dp
+private val V_MAX_CROSS = 74.dp
+
 private val BASE_ICON_SIZE = 21.dp
 private val MAX_ICON_SIZE = 30.dp
 
@@ -96,8 +108,9 @@ private val MAX_ICON_SIZE = 30.dp
 private const val MINIMAL_GLASS_LENS_AGSL = """
 uniform shader content;
 uniform float2 size;
-uniform float lensCenterX;
+uniform float lensCenterAxis;
 uniform float lensStrength;
+uniform float isVertical;
 
 half4 main(float2 coord) {
     if (size.x <= 1.0 || size.y <= 1.0) {
@@ -107,15 +120,19 @@ half4 main(float2 coord) {
     float2 centered = (uv - float2(0.5, 0.5)) * 2.0;
 
     float ax = abs(centered.x);
+    float ay = abs(centered.y);
     float edgeX = ax * ax * ax;
-    float edgeY = centered.y * centered.y;
-    float2 bevelShift = float2(
-        centered.x * edgeX * 0.036,
-        centered.y * (edgeY * 0.075 + edgeX * 0.018)
-    );
+    float edgeY = ay * ay * ay;
+    float2 bevelShift = isVertical > 0.5
+        ? float2(centered.x * (ax * ax * 0.075 + edgeY * 0.018), centered.y * edgeY * 0.036)
+        : float2(centered.x * edgeX * 0.036, centered.y * (ay * ay * 0.075 + edgeX * 0.018));
 
-    float2 lensPos = float2(clamp(lensCenterX / size.x, 0.0, 1.0), 0.5);
-    float2 aspect = float2(size.x / size.y, 1.0);
+    float2 lensPos = isVertical > 0.5
+        ? float2(0.5, clamp(lensCenterAxis / size.y, 0.0, 1.0))
+        : float2(clamp(lensCenterAxis / size.x, 0.0, 1.0), 0.5);
+    float2 aspect = isVertical > 0.5
+        ? float2(1.0, size.y / size.x)
+        : float2(size.x / size.y, 1.0);
     float2 toLens = (uv - lensPos) * aspect;
     float dist = length(toLens);
     float lensFactor = smoothstep(0.68, 0.0, dist);
@@ -129,7 +146,8 @@ half4 main(float2 coord) {
     );
     half4 col = content.eval(sampleCoord);
 
-    float rim = smoothstep(0.66, 1.0, abs(centered.y)) * 0.048;
+    float rimAxis = isVertical > 0.5 ? abs(centered.x) : abs(centered.y);
+    float rim = smoothstep(0.66, 1.0, rimAxis) * 0.048;
     float spec = lensFactor * 0.038 * (0.4 + 0.6 * clamp(lensStrength, 0.0, 1.0));
     half3 rgb = half3(clamp(float3(col.rgb) + float3(rim + spec), 0.0, 1.0));
     return half4(rgb, col.a);
@@ -148,50 +166,54 @@ private object GlassLensShaderFactory {
         shader: RuntimeShader,
         width: Float,
         height: Float,
-        lensCenterX: Float,
+        lensCenterAxis: Float,
         lensStrength: Float,
+        isVertical: Boolean,
     ): RenderEffect? {
         if (width <= 1f || height <= 1f) return null
         shader.setFloatUniform("size", width, height)
-        shader.setFloatUniform("lensCenterX", lensCenterX)
+        shader.setFloatUniform("lensCenterAxis", lensCenterAxis)
         shader.setFloatUniform("lensStrength", lensStrength)
+        shader.setFloatUniform("isVertical", if (isVertical) 1f else 0f)
         return RenderEffect.createRuntimeShaderEffect(shader, "content")
     }
 }
 
 /**
- * Minimal concentric liquid-glass floating dock with inline labels (`Home`, `Notes`, `Settings`)
- * and unified elastic Magic UI magnification:
- * - Linear distance falloff `[-distance, 0, distance] -> [0, 1, 0]` (`distance = 140dp`)
- * - All layers (outer glass pill, Haze blur, AGSL refraction, rim border, active pill, and tabs)
- *   expand and rebound together smoothly with zero clipping or protruding bumps
- * - Uniform 6dp padding gives concentric inner/outer stadium curves at both rest and peak zoom
- * - Zero floating tooltips; brief tap pulse makes single taps visibly animate on touchscreens
+ * Minimal concentric liquid-glass floating dock supporting both horizontal (bottom center)
+ * and vertical (left side for tablets/landscape) orientations with elastic Magic UI zoom wave.
  */
 @Composable
 fun FloatingDock(
     items: List<DockDestination>,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
+    orientation: DockOrientation = DockOrientation.Horizontal,
     distance: Dp = DEFAULT_DISTANCE,
 ) {
+    val isVertical = orientation == DockOrientation.Vertical
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
 
+    val baseMainDp = if (isVertical) V_BASE_MAIN else H_BASE_MAIN
+    val maxMainDp = if (isVertical) V_MAX_MAIN else H_MAX_MAIN
+    val baseCrossDp = if (isVertical) V_BASE_CROSS else H_BASE_CROSS
+    val maxCrossDp = if (isVertical) V_MAX_CROSS else H_MAX_CROSS
+
     val padPx = with(density) { DOCK_PAD.toPx() }
-    val baseItemWidthPx = with(density) { BASE_ITEM_WIDTH.toPx() }
-    val maxItemWidthPx = with(density) { MAX_ITEM_WIDTH.toPx() }
-    val baseItemHeightPx = with(density) { BASE_ITEM_HEIGHT.toPx() }
-    val maxItemHeightPx = with(density) { MAX_ITEM_HEIGHT.toPx() }
+    val baseMainPx = with(density) { baseMainDp.toPx() }
+    val maxMainPx = with(density) { maxMainDp.toPx() }
+    val baseCrossPx = with(density) { baseCrossDp.toPx() }
+    val maxCrossPx = with(density) { maxCrossDp.toPx() }
     val gapPx = with(density) { DOCK_GAP.toPx() }
     val distancePx = with(density) { distance.toPx() }
 
     val selectedIndex = items.indexOfFirst { it.selected }.coerceAtLeast(0)
 
-    var pointerX by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var rowWidthPx by remember { mutableIntStateOf(0) }
+    var pointerAxis by remember(isVertical) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+    var containerMainPx by remember(isVertical) { mutableIntStateOf(0) }
     var lastHapticIndex by remember { mutableIntStateOf(-1) }
     var tapPulseIndex by remember { mutableIntStateOf(-1) }
     var tapPulseNonce by remember { mutableIntStateOf(0) }
@@ -211,31 +233,29 @@ fun FloatingDock(
         }
     }
 
-    fun indexAt(localX: Float): Int {
-        if (items.isEmpty() || rowWidthPx <= 0) return -1
-        val ratio = (localX.coerceIn(0f, rowWidthPx.toFloat()) / rowWidthPx.toFloat())
+    fun indexAt(localAxis: Float): Int {
+        if (items.isEmpty() || containerMainPx <= 0) return -1
+        val ratio = (localAxis.coerceIn(0f, containerMainPx.toFloat()) / containerMainPx.toFloat())
         return (ratio * items.size).toInt().coerceIn(0, items.lastIndex)
     }
 
     fun restingCenterFor(index: Int): Float {
         if (items.isEmpty()) return 0f
-        if (rowWidthPx > 0) {
-            return (index + 0.5f) * (rowWidthPx.toFloat() / items.size.toFloat())
+        if (containerMainPx > 0) {
+            return (index + 0.5f) * (containerMainPx.toFloat() / items.size.toFloat())
         }
-        return index * (baseItemWidthPx + gapPx) + baseItemWidthPx / 2f
+        return index * (baseMainPx + gapPx) + baseMainPx / 2f
     }
 
-    val isDraggingOrHovering = pointerX.isFinite()
+    val isDraggingOrHovering = pointerAxis.isFinite()
     val isTapPulsing = !isDraggingOrHovering && tapPulseIndex in items.indices
     val isInteracting = isDraggingOrHovering || isTapPulsing
     val focusedIndex = when {
-        isDraggingOrHovering -> indexAt(pointerX).coerceIn(0, items.lastIndex.coerceAtLeast(0))
+        isDraggingOrHovering -> indexAt(pointerAxis).coerceIn(0, items.lastIndex.coerceAtLeast(0))
         isTapPulsing -> tapPulseIndex
         else -> selectedIndex
     }
 
-    // Lively elastic spring matching the snappy feel of Magic UI { mass: 0.1, stiffness: 150, damping: 12 }
-    // with perceptible rebound on touch drag and release.
     val elasticSpring = remember {
         spring<Float>(
             dampingRatio = 0.48f,
@@ -243,18 +263,17 @@ fun FloatingDock(
         )
     }
 
-    // Per-item normalized magnification progress t in [0..1] (with slight elastic overshoot allowed)
     val zoomProgress = items.mapIndexed { index, item ->
         val targetT = when {
             isDraggingOrHovering && distancePx > 0f -> {
-                val dist = abs(pointerX - restingCenterFor(index))
+                val dist = abs(pointerAxis - restingCenterFor(index))
                 (1f - dist / distancePx).coerceIn(0f, 1f)
             }
             isTapPulsing && distancePx > 0f -> {
                 if (index == tapPulseIndex) {
                     1f
                 } else {
-                    val dist = abs(index - tapPulseIndex) * (baseItemWidthPx + gapPx)
+                    val dist = abs(index - tapPulseIndex) * (baseMainPx + gapPx)
                     (1f - dist / distancePx).coerceIn(0f, 1f)
                 }
             }
@@ -267,36 +286,36 @@ fun FloatingDock(
         ).value.coerceIn(-0.08f, 1.25f)
     }
 
-    // Shared animated layout dimensions computed in the same frame (zero 1-frame lag!)
-    val itemWidthsPx = zoomProgress.map { t ->
-        (baseItemWidthPx + (maxItemWidthPx - baseItemWidthPx) * t)
-            .coerceAtLeast(baseItemWidthPx * 0.94f)
+    // Same-frame live dimensions so active indicator & glass pill never lag behind
+    val itemMainSizesPx = zoomProgress.map { t ->
+        (baseMainPx + (maxMainPx - baseMainPx) * t)
+            .coerceAtLeast(baseMainPx * 0.94f)
     }
-    val liveRowWidthPx = if (items.isEmpty()) 0f else {
-        itemWidthsPx.sum() + gapPx * (items.size - 1)
+    val liveContainerMainPx = if (items.isEmpty()) 0f else {
+        itemMainSizesPx.sum() + gapPx * (items.size - 1)
     }
     val peakProgress = zoomProgress.maxOrNull() ?: 0f
-    val rowInnerHeightPx = (baseItemHeightPx + (maxItemHeightPx - baseItemHeightPx) * peakProgress)
-        .coerceIn(baseItemHeightPx * 0.96f, maxItemHeightPx + with(density) { 4.dp.toPx() })
-    val rowInnerHeightDp = with(density) { rowInnerHeightPx.toDp() }
+    val innerCrossPx = (baseCrossPx + (maxCrossPx - baseCrossPx) * peakProgress)
+        .coerceIn(baseCrossPx * 0.96f, maxCrossPx + with(density) { 4.dp.toPx() })
+    val innerCrossDp = with(density) { innerCrossPx.toDp() }
 
     fun liveCenterFor(index: Int): Float {
         if (items.isEmpty()) return 0f
-        var x = 0f
-        for (i in 0 until index.coerceAtMost(itemWidthsPx.size)) {
-            x += itemWidthsPx[i] + gapPx
+        var pos = 0f
+        for (i in 0 until index.coerceAtMost(itemMainSizesPx.size)) {
+            pos += itemMainSizesPx[i] + gapPx
         }
-        return x + (itemWidthsPx.getOrNull(index) ?: baseItemWidthPx) / 2f
+        return pos + (itemMainSizesPx.getOrNull(index) ?: baseMainPx) / 2f
     }
 
-    val activeCenterTargetX = liveCenterFor(focusedIndex)
-    val animatedPillCenterX by animateFloatAsState(
-        targetValue = activeCenterTargetX,
+    val activeCenterTarget = liveCenterFor(focusedIndex)
+    val animatedPillCenter by animateFloatAsState(
+        targetValue = activeCenterTarget,
         animationSpec = elasticSpring,
-        label = "dock_pill_x",
+        label = "dock_pill_pos",
     )
-    val pillWidthPx = (itemWidthsPx.getOrNull(focusedIndex) ?: baseItemWidthPx)
-        .coerceAtMost(liveRowWidthPx.coerceAtLeast(baseItemWidthPx * 0.94f))
+    val pillMainPx = (itemMainSizesPx.getOrNull(focusedIndex) ?: baseMainPx)
+        .coerceAtMost(liveContainerMainPx.coerceAtLeast(baseMainPx * 0.94f))
     val animatedLensStrength by animateFloatAsState(
         targetValue = if (isInteracting) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 620f),
@@ -340,47 +359,58 @@ fun FloatingDock(
         Color.Black.copy(alpha = 0.07f)
     }
 
-    Box(
-        modifier = modifier
+    val outerPaddingModifier = if (isVertical) {
+        Modifier
             .navigationBarsPadding()
-            .padding(bottom = 16.dp),
+            .padding(start = 16.dp)
+    } else {
+        Modifier
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp)
+    }
+
+    Box(
+        modifier = modifier.then(outerPaddingModifier),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .pointerInput(items.size, padPx) {
+                .pointerInput(items.size, padPx, isVertical) {
                     var dragged = false
-                    var pressStartX = 0f
+                    var pressStartAxis = 0f
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             val change = event.changes.firstOrNull()
+                            val rawAxis = if (change != null) {
+                                if (isVertical) change.position.y else change.position.x
+                            } else 0f
                             when (event.type) {
                                 PointerEventType.Enter -> {
                                     if (change != null) {
-                                        pointerX = change.position.x - padPx
+                                        pointerAxis = rawAxis - padPx
                                     }
                                 }
                                 PointerEventType.Press -> {
                                     if (change != null) {
                                         dragged = false
                                         tapPulseIndex = -1
-                                        pressStartX = change.position.x
-                                        val localX = change.position.x - padPx
-                                        pointerX = localX
-                                        val idx = indexAt(localX)
+                                        pressStartAxis = rawAxis
+                                        val localAxis = rawAxis - padPx
+                                        pointerAxis = localAxis
+                                        val idx = indexAt(localAxis)
                                         if (idx >= 0) lastHapticIndex = idx
                                     }
                                 }
                                 PointerEventType.Move -> {
                                     if (change != null) {
-                                        if (abs(change.position.x - pressStartX) > viewConfiguration.touchSlop) {
+                                        if (abs(rawAxis - pressStartAxis) > viewConfiguration.touchSlop) {
                                             dragged = true
                                         }
-                                        val localX = change.position.x - padPx
-                                        pointerX = localX
-                                        val idx = indexAt(localX)
+                                        val localAxis = rawAxis - padPx
+                                        pointerAxis = localAxis
+                                        val idx = indexAt(localAxis)
                                         if (dragged && idx != lastHapticIndex && idx >= 0) {
                                             lastHapticIndex = idx
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -389,26 +419,26 @@ fun FloatingDock(
                                 }
                                 PointerEventType.Release -> {
                                     if (dragged && change != null) {
-                                        val idx = indexAt(change.position.x - padPx)
+                                        val idx = indexAt(rawAxis - padPx)
                                         if (idx in items.indices) {
                                             items[idx].onClick()
                                         }
                                         change.consume()
                                     } else if (change != null) {
-                                        val idx = indexAt(change.position.x - padPx)
+                                        val idx = indexAt(rawAxis - padPx)
                                         if (idx in items.indices) {
                                             tapPulseIndex = idx
                                             tapPulseNonce++
                                         }
                                     }
-                                    pointerX = Float.POSITIVE_INFINITY
+                                    pointerAxis = Float.POSITIVE_INFINITY
                                     dragged = false
                                     lastHapticIndex = -1
                                 }
                                 PointerEventType.Exit -> {
                                     dragged = false
                                     lastHapticIndex = -1
-                                    pointerX = Float.POSITIVE_INFINITY
+                                    pointerAxis = Float.POSITIVE_INFINITY
                                 }
                                 else -> Unit
                             }
@@ -416,7 +446,7 @@ fun FloatingDock(
                     }
                 },
         ) {
-            // Soft outer elevation shadow (matches live expanding capsule size)
+            // Soft outer shadow
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -428,21 +458,22 @@ fun FloatingDock(
                     ),
             )
 
-            // Haze-blurred translucent glass backdrop with optical AGSL refraction (API 33+)
+            // Haze-blurred translucent glass backdrop with AGSL refraction (API 33+)
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(pillShape)
                     .graphicsLayer {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShader != null) {
-                            val clampedLensX = (animatedPillCenterX + padPx)
-                                .coerceIn(padPx, (padPx + liveRowWidthPx).coerceAtLeast(padPx))
+                            val clampedLens = (animatedPillCenter + padPx)
+                                .coerceIn(padPx, (padPx + liveContainerMainPx).coerceAtLeast(padPx))
                             val effect = GlassLensShaderFactory.buildRenderEffect(
                                 shader = lensShader,
                                 width = size.width,
                                 height = size.height,
-                                lensCenterX = clampedLensX,
+                                lensCenterAxis = clampedLens,
                                 lensStrength = animatedLensStrength,
+                                isVertical = isVertical,
                             )
                             renderEffect = effect?.asComposeRenderEffect()
                         }
@@ -465,17 +496,16 @@ fun FloatingDock(
                     },
             )
 
-            // Crisp unwarped glass rim border
+            // Crisp unwarped rim border
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .border(width = 1.dp, brush = outerBorder, shape = pillShape),
             )
 
-            // Concentric sliding active pill physically clipped to inner dock bounds so it can
-            // never escape the outer glass capsule during hover, S Pen, drag, or spring overshoot.
-            if (items.isNotEmpty() && liveRowWidthPx > 0f) {
-                val pillW = with(density) { pillWidthPx.toDp() }.coerceAtLeast(BASE_ITEM_WIDTH * 0.94f)
+            // Clipped concentric sliding active pill (impossible to escape the capsule)
+            if (items.isNotEmpty() && liveContainerMainPx > 0f) {
+                val pillMainDp = with(density) { pillMainPx.toDp() }.coerceAtLeast(baseMainDp * 0.94f)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -483,17 +513,27 @@ fun FloatingDock(
                         .padding(DOCK_PAD)
                         .clip(pillShape),
                 ) {
-                    Box(
-                        modifier = Modifier
+                    val pillModifier = if (isVertical) {
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .offset {
+                                val maxY = (liveContainerMainPx - pillMainPx).coerceAtLeast(0f)
+                                val yPx = (animatedPillCenter - pillMainPx / 2f).coerceIn(0f, maxY).roundToInt()
+                                IntOffset(x = 0, y = yPx)
+                            }
+                            .size(width = innerCrossDp, height = pillMainDp)
+                    } else {
+                        Modifier
                             .align(Alignment.CenterStart)
                             .offset {
-                                val maxX = (liveRowWidthPx - pillWidthPx).coerceAtLeast(0f)
-                                val xPx = (animatedPillCenterX - pillWidthPx / 2f)
-                                    .coerceIn(0f, maxX)
-                                    .roundToInt()
+                                val maxX = (liveContainerMainPx - pillMainPx).coerceAtLeast(0f)
+                                val xPx = (animatedPillCenter - pillMainPx / 2f).coerceIn(0f, maxX).roundToInt()
                                 IntOffset(x = xPx, y = 0)
                             }
-                            .size(width = pillW, height = rowInnerHeightDp)
+                            .size(width = pillMainDp, height = innerCrossDp)
+                    }
+                    Box(
+                        modifier = pillModifier
                             .clip(pillShape)
                             .background(activePillBg)
                             .border(width = 0.75.dp, color = activePillBorder, shape = pillShape),
@@ -501,31 +541,64 @@ fun FloatingDock(
                 }
             }
 
-            // Tab items: uniform 6dp padding around live-height row keeps every layer concentric
-            Row(
-                modifier = Modifier
-                    .padding(DOCK_PAD)
-                    .height(rowInnerHeightDp)
-                    .onSizeChanged { rowWidthPx = it.width }
-                    .selectableGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DOCK_GAP),
-            ) {
-                items.forEachIndexed { index, item ->
-                    val widthDp = with(density) { itemWidthsPx[index].toDp() }
-                    DockTabItem(
-                        item = item,
-                        progress = zoomProgress[index],
-                        itemWidth = widthDp,
-                        itemHeight = rowInnerHeightDp,
-                        highlighted = index == focusedIndex && isInteracting,
-                        onClick = {
-                            if (!item.selected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            item.onClick()
-                        },
-                    )
+            // Tab items
+            if (isVertical) {
+                Column(
+                    modifier = Modifier
+                        .padding(DOCK_PAD)
+                        .width(innerCrossDp)
+                        .onSizeChanged { containerMainPx = it.height }
+                        .selectableGroup(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(DOCK_GAP),
+                ) {
+                    items.forEachIndexed { index, item ->
+                        val heightDp = with(density) { itemMainSizesPx[index].toDp() }
+                        DockTabItem(
+                            item = item,
+                            progress = zoomProgress[index],
+                            itemWidth = innerCrossDp,
+                            itemHeight = heightDp,
+                            minMainDp = baseMainDp * 0.94f,
+                            highlighted = index == focusedIndex && isInteracting,
+                            isVertical = true,
+                            onClick = {
+                                if (!item.selected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                item.onClick()
+                            },
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .padding(DOCK_PAD)
+                        .height(innerCrossDp)
+                        .onSizeChanged { containerMainPx = it.width }
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DOCK_GAP),
+                ) {
+                    items.forEachIndexed { index, item ->
+                        val widthDp = with(density) { itemMainSizesPx[index].toDp() }
+                        DockTabItem(
+                            item = item,
+                            progress = zoomProgress[index],
+                            itemWidth = widthDp,
+                            itemHeight = innerCrossDp,
+                            minMainDp = baseMainDp * 0.94f,
+                            highlighted = index == focusedIndex && isInteracting,
+                            isVertical = false,
+                            onClick = {
+                                if (!item.selected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                item.onClick()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -538,7 +611,9 @@ private fun DockTabItem(
     progress: Float,
     itemWidth: Dp,
     itemHeight: Dp,
+    minMainDp: Dp,
     highlighted: Boolean,
+    isVertical: Boolean,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -555,10 +630,18 @@ private fun DockTabItem(
     val labelSp = (11f + 1.2f * clampedT).coerceIn(10.5f, 12.6f)
     val labelSize = labelSp.sp
 
-    Column(
-        modifier = Modifier
-            .width(itemWidth.coerceAtLeast(BASE_ITEM_WIDTH * 0.94f))
+    val sizingModifier = if (isVertical) {
+        Modifier
+            .width(itemWidth)
+            .height(itemHeight.coerceAtLeast(minMainDp))
+    } else {
+        Modifier
+            .width(itemWidth.coerceAtLeast(minMainDp))
             .height(itemHeight)
+    }
+
+    Column(
+        modifier = sizingModifier
             .clip(RoundedCornerShape(percent = 50))
             .selectable(
                 selected = item.selected,
