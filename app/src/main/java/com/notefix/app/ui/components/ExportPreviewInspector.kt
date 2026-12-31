@@ -98,6 +98,7 @@ fun MagnifyingPreviewImage(
     loupeDiameter: Dp = 150.dp,
     onTapWhenLoupeOff: (() -> Unit)? = null,
     imageModifier: Modifier = Modifier,
+    lensClipShape: androidx.compose.ui.graphics.Shape? = null,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -206,11 +207,11 @@ fun MagnifyingPreviewImage(
             val drawnLeft = (boxW - drawnW) / 2f
             val drawnTop = (boxH - drawnH) / 2f
 
-            // In-place circular Lens mask centered directly at the pointer (matches Magic UI `Lens`)
+            // In-place circular Lens mask centered directly at the pointer (clip only — never redraw border/shadow)
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(imageModifier),
+                    .let { if (lensClipShape != null) it.clip(lensClipShape) else it },
             ) {
                 val radius = baseRadiusPx * lensScale
                 if (radius <= 1f) return@Canvas

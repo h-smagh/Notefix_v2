@@ -480,6 +480,7 @@ fun ExportStudioScreen(
                                                         loupeEnabled = inlineLoupeEnabled,
                                                         loupeZoom = 2f,
                                                         onTapWhenLoupeOff = { showFullscreenInspector = true },
+                                                        lensClipShape = RoundedCornerShape(10.dp),
                                                         imageModifier = Modifier
                                                             .shadow(10.dp, RoundedCornerShape(10.dp))
                                                             .clip(RoundedCornerShape(10.dp))
@@ -590,6 +591,7 @@ fun ExportStudioScreen(
                                             loupeEnabled = inlineLoupeEnabled,
                                             loupeZoom = 2f,
                                             onTapWhenLoupeOff = { showFullscreenInspector = true },
+                                            lensClipShape = RoundedCornerShape(10.dp),
                                             imageModifier = Modifier
                                                 .shadow(10.dp, RoundedCornerShape(10.dp))
                                                 .clip(RoundedCornerShape(10.dp))

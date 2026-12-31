@@ -81,9 +81,9 @@ data class DockDestination(
     val onClick: () -> Unit,
 )
 
-// Concentric pill proportions:
-// Horizontal resting: item 72x52 (r=26), pad 6dp -> outer 236x64 (r=32). Peak: 98x60 -> ~286x72.
-// Vertical resting:   item 64x64 (r=32), pad 6dp -> outer 76x212 (r=38). Peak: 74x84 -> ~86x260.
+// Concentric pill proportions (expands only along the longer axis):
+// Horizontal: fixed 64dp height (52dp inner + 6dp pad), width 236dp -> ~286dp.
+// Vertical:   fixed 76dp width (64dp inner + 6dp pad), height 212dp -> ~252dp.
 private val DEFAULT_DISTANCE = 140.dp
 private val DOCK_PAD = 6.dp
 private val DOCK_GAP = 4.dp
@@ -91,15 +91,13 @@ private val DOCK_GAP = 4.dp
 private val H_BASE_MAIN = 72.dp
 private val H_MAX_MAIN = 98.dp
 private val H_BASE_CROSS = 52.dp
-private val H_MAX_CROSS = 60.dp
 
 private val V_BASE_MAIN = 64.dp
 private val V_MAX_MAIN = 84.dp
 private val V_BASE_CROSS = 64.dp
-private val V_MAX_CROSS = 74.dp
 
 private val BASE_ICON_SIZE = 21.dp
-private val MAX_ICON_SIZE = 30.dp
+private val MAX_ICON_SIZE = 27.dp
 
 /**
  * Subtle AGSL glass shader adding gentle bevel refraction and optical lens magnification
@@ -199,14 +197,11 @@ fun FloatingDock(
 
     val baseMainDp = if (isVertical) V_BASE_MAIN else H_BASE_MAIN
     val maxMainDp = if (isVertical) V_MAX_MAIN else H_MAX_MAIN
-    val baseCrossDp = if (isVertical) V_BASE_CROSS else H_BASE_CROSS
-    val maxCrossDp = if (isVertical) V_MAX_CROSS else H_MAX_CROSS
+    val innerCrossDp = if (isVertical) V_BASE_CROSS else H_BASE_CROSS
 
     val padPx = with(density) { DOCK_PAD.toPx() }
     val baseMainPx = with(density) { baseMainDp.toPx() }
     val maxMainPx = with(density) { maxMainDp.toPx() }
-    val baseCrossPx = with(density) { baseCrossDp.toPx() }
-    val maxCrossPx = with(density) { maxCrossDp.toPx() }
     val gapPx = with(density) { DOCK_GAP.toPx() }
     val distancePx = with(density) { distance.toPx() }
 
@@ -294,10 +289,6 @@ fun FloatingDock(
     val liveContainerMainPx = if (items.isEmpty()) 0f else {
         itemMainSizesPx.sum() + gapPx * (items.size - 1)
     }
-    val peakProgress = zoomProgress.maxOrNull() ?: 0f
-    val innerCrossPx = (baseCrossPx + (maxCrossPx - baseCrossPx) * peakProgress)
-        .coerceIn(baseCrossPx * 0.96f, maxCrossPx + with(density) { 4.dp.toPx() })
-    val innerCrossDp = with(density) { innerCrossPx.toDp() }
 
     fun liveCenterFor(index: Int): Float {
         if (items.isEmpty()) return 0f
