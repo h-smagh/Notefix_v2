@@ -3,6 +3,7 @@ package com.notefix.app.ui.components
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -75,8 +76,7 @@ enum class DockOrientation {
 data class DockDestination(
     val id: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    @DrawableRes val iconRes: Int,
     val selected: Boolean,
     val onClick: () -> Unit,
 )
@@ -179,7 +179,7 @@ private object GlassLensShaderFactory {
 
 /**
  * Minimal concentric liquid-glass floating dock supporting both horizontal (bottom center)
- * and vertical (left side for tablets/landscape) orientations with elastic Magic UI zoom wave.
+ * and vertical (left side for tablets/landscape) orientations with overdamped Magic UI zoom wave.
  */
 @Composable
 fun FloatingDock(
@@ -251,10 +251,12 @@ fun FloatingDock(
         else -> selectedIndex
     }
 
-    val elasticSpring = remember {
+    // Exact Magic UI motion/react spring { mass: 0.1, stiffness: 150, damping: 12 }:
+    // ωn² = k / m = 1500, ζ = c / (2√(k·m)) ≈ 1.549 (overdamped — zero bounce/recoil).
+    val dockSpring = remember {
         spring<Float>(
-            dampingRatio = 0.48f,
-            stiffness = 920f,
+            dampingRatio = 1.55f,
+            stiffness = 1500f,
         )
     }
 
@@ -276,15 +278,15 @@ fun FloatingDock(
         }
         animateFloatAsState(
             targetValue = targetT,
-            animationSpec = elasticSpring,
+            animationSpec = dockSpring,
             label = "dock_zoom_${item.id}",
-        ).value.coerceIn(-0.08f, 1.25f)
+        ).value.coerceIn(0f, 1f)
     }
 
     // Same-frame live dimensions so active indicator & glass pill never lag behind
     val itemMainSizesPx = zoomProgress.map { t ->
         (baseMainPx + (maxMainPx - baseMainPx) * t)
-            .coerceAtLeast(baseMainPx * 0.94f)
+            .coerceAtLeast(baseMainPx)
     }
     val liveContainerMainPx = if (items.isEmpty()) 0f else {
         itemMainSizesPx.sum() + gapPx * (items.size - 1)
@@ -302,14 +304,14 @@ fun FloatingDock(
     val activeCenterTarget = liveCenterFor(focusedIndex)
     val animatedPillCenter by animateFloatAsState(
         targetValue = activeCenterTarget,
-        animationSpec = elasticSpring,
+        animationSpec = dockSpring,
         label = "dock_pill_pos",
     )
     val pillMainPx = (itemMainSizesPx.getOrNull(focusedIndex) ?: baseMainPx)
-        .coerceAtMost(liveContainerMainPx.coerceAtLeast(baseMainPx * 0.94f))
+        .coerceAtMost(liveContainerMainPx.coerceAtLeast(baseMainPx))
     val animatedLensStrength by animateFloatAsState(
         targetValue = if (isInteracting) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 620f),
+        animationSpec = dockSpring,
         label = "dock_lens_strength",
     )
 
@@ -496,7 +498,7 @@ fun FloatingDock(
 
             // Clipped concentric sliding active pill (impossible to escape the capsule)
             if (items.isNotEmpty() && liveContainerMainPx > 0f) {
-                val pillMainDp = with(density) { pillMainPx.toDp() }.coerceAtLeast(baseMainDp * 0.94f)
+                val pillMainDp = with(density) { pillMainPx.toDp() }.coerceAtLeast(baseMainDp)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -550,7 +552,7 @@ fun FloatingDock(
                             progress = zoomProgress[index],
                             itemWidth = innerCrossDp,
                             itemHeight = heightDp,
-                            minMainDp = baseMainDp * 0.94f,
+                            minMainDp = baseMainDp,
                             highlighted = index == focusedIndex && isInteracting,
                             isVertical = true,
                             onClick = {
@@ -579,7 +581,7 @@ fun FloatingDock(
                             progress = zoomProgress[index],
                             itemWidth = widthDp,
                             itemHeight = innerCrossDp,
-                            minMainDp = baseMainDp * 0.94f,
+                            minMainDp = baseMainDp,
                             highlighted = index == focusedIndex && isInteracting,
                             isVertical = false,
                             onClick = {
@@ -616,9 +618,10 @@ private fun DockTabItem(
         label = "dock_tab_color_${item.id}",
     )
 
-    val clampedT = progress.coerceIn(0f, 1.25f)
-    val iconSize = (BASE_ICON_SIZE + (MAX_ICON_SIZE - BASE_ICON_SIZE) * clampedT).coerceIn(19.dp, 32.dp)
-    val labelSp = (11f + 1.2f * clampedT).coerceIn(10.5f, 12.6f)
+    val clampedT = progress.coerceIn(0f, 1f)
+    val iconSize = (BASE_ICON_SIZE + (MAX_ICON_SIZE - BASE_ICON_SIZE) * clampedT)
+        .coerceIn(BASE_ICON_SIZE, MAX_ICON_SIZE)
+    val labelSp = (11f + 1.2f * clampedT).coerceIn(11f, 12.2f)
     val labelSize = labelSp.sp
 
     val sizingModifier = if (isVertical) {
@@ -646,7 +649,7 @@ private fun DockTabItem(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = if (item.selected) item.selectedIcon else item.unselectedIcon,
+            painter = painterResource(item.iconRes),
             contentDescription = null,
             tint = contentColor,
             modifier = Modifier.size(iconSize),
