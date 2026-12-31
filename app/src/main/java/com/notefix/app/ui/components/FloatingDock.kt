@@ -267,10 +267,13 @@ fun FloatingDock(
         ).value.coerceIn(-0.08f, 1.25f)
     }
 
-    // Shared animated layout dimensions so outer pill, inner active pill, and tabs always stay concentric
+    // Shared animated layout dimensions computed in the same frame (zero 1-frame lag!)
     val itemWidthsPx = zoomProgress.map { t ->
         (baseItemWidthPx + (maxItemWidthPx - baseItemWidthPx) * t)
             .coerceAtLeast(baseItemWidthPx * 0.94f)
+    }
+    val liveRowWidthPx = if (items.isEmpty()) 0f else {
+        itemWidthsPx.sum() + gapPx * (items.size - 1)
     }
     val peakProgress = zoomProgress.maxOrNull() ?: 0f
     val rowInnerHeightPx = (baseItemHeightPx + (maxItemHeightPx - baseItemHeightPx) * peakProgress)
@@ -292,7 +295,8 @@ fun FloatingDock(
         animationSpec = elasticSpring,
         label = "dock_pill_x",
     )
-    val pillWidthPx = itemWidthsPx.getOrNull(focusedIndex) ?: baseItemWidthPx
+    val pillWidthPx = (itemWidthsPx.getOrNull(focusedIndex) ?: baseItemWidthPx)
+        .coerceAtMost(liveRowWidthPx.coerceAtLeast(baseItemWidthPx * 0.94f))
     val animatedLensStrength by animateFloatAsState(
         targetValue = if (isInteracting) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 620f),
@@ -431,11 +435,13 @@ fun FloatingDock(
                     .clip(pillShape)
                     .graphicsLayer {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShader != null) {
+                            val clampedLensX = (animatedPillCenterX + padPx)
+                                .coerceIn(padPx, (padPx + liveRowWidthPx).coerceAtLeast(padPx))
                             val effect = GlassLensShaderFactory.buildRenderEffect(
                                 shader = lensShader,
                                 width = size.width,
                                 height = size.height,
-                                lensCenterX = animatedPillCenterX + padPx,
+                                lensCenterX = clampedLensX,
                                 lensStrength = animatedLensStrength,
                             )
                             renderEffect = effect?.asComposeRenderEffect()
@@ -466,23 +472,33 @@ fun FloatingDock(
                     .border(width = 1.dp, brush = outerBorder, shape = pillShape),
             )
 
-            // Concentric sliding active pill (same exact inner height as Row — never clipped!)
-            if (items.isNotEmpty() && rowWidthPx > 0) {
+            // Concentric sliding active pill physically clipped to inner dock bounds so it can
+            // never escape the outer glass capsule during hover, S Pen, drag, or spring overshoot.
+            if (items.isNotEmpty() && liveRowWidthPx > 0f) {
                 val pillW = with(density) { pillWidthPx.toDp() }.coerceAtLeast(BASE_ITEM_WIDTH * 0.94f)
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset {
-                            val minX = padPx.roundToInt()
-                            val maxX = (padPx + rowWidthPx - pillWidthPx).roundToInt().coerceAtLeast(minX)
-                            val xPx = (padPx + animatedPillCenterX - pillWidthPx / 2f).roundToInt().coerceIn(minX, maxX)
-                            IntOffset(x = xPx, y = 0)
-                        }
-                        .size(width = pillW, height = rowInnerHeightDp)
+                        .matchParentSize()
                         .clip(pillShape)
-                        .background(activePillBg)
-                        .border(width = 0.75.dp, color = activePillBorder, shape = pillShape),
-                )
+                        .padding(DOCK_PAD)
+                        .clip(pillShape),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset {
+                                val maxX = (liveRowWidthPx - pillWidthPx).coerceAtLeast(0f)
+                                val xPx = (animatedPillCenterX - pillWidthPx / 2f)
+                                    .coerceIn(0f, maxX)
+                                    .roundToInt()
+                                IntOffset(x = xPx, y = 0)
+                            }
+                            .size(width = pillW, height = rowInnerHeightDp)
+                            .clip(pillShape)
+                            .background(activePillBg)
+                            .border(width = 0.75.dp, color = activePillBorder, shape = pillShape),
+                    )
+                }
             }
 
             // Tab items: uniform 6dp padding around live-height row keeps every layer concentric

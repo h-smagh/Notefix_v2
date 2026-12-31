@@ -41,7 +41,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +94,8 @@ import com.notefix.app.data.ExportPaperStyle
 import com.notefix.app.data.ExportTextSize
 import com.notefix.app.data.NoteExporter
 import com.notefix.app.engine.NoteBlock
+import com.notefix.app.ui.components.ExportFullscreenInspectorDialog
+import com.notefix.app.ui.components.MagnifyingPreviewImage
 import com.notefix.app.ui.theme.CinzelFamily
 import com.notefix.app.ui.theme.DmSansFamily
 import com.notefix.app.ui.theme.InterFamily
@@ -133,15 +137,25 @@ fun ExportStudioScreen(
     var pngPreview by remember { mutableStateOf<Bitmap?>(null) }
     var isRendering by remember { mutableStateOf(false) }
 
+    var inlineLoupeEnabled by remember { mutableStateOf(false) }
+    var showFullscreenInspector by remember { mutableStateOf(false) }
+    var hiResPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var hiResLongPng by remember { mutableStateOf<Bitmap?>(null) }
+    var isRenderingHiRes by remember { mutableStateOf(false) }
+
     val isPagedMode = config.format == ExportFormat.PDF ||
         (config.format == ExportFormat.PNG && config.imageLayout == ExportImageLayout.PAGED_CARDS)
     val counterLabel = if (config.format == ExportFormat.PNG) "Card" else "Page"
 
     LaunchedEffect(blocks, documentTitle, config) {
+        hiResPages = emptyList()
+        hiResLongPng = null
         if (config.format == ExportFormat.NOTE) {
             previewPages = emptyList()
             pngPreview = null
             isRendering = false
+            inlineLoupeEnabled = false
+            showFullscreenInspector = false
             return@LaunchedEffect
         }
         isRendering = true
@@ -170,6 +184,45 @@ fun ExportStudioScreen(
             pngPreview = rendered
         }
         isRendering = false
+    }
+
+    // Lazily render sharper bitmaps when opening fullscreen inspector or enabling inline loupe
+    LaunchedEffect(showFullscreenInspector, inlineLoupeEnabled, blocks, documentTitle, config) {
+        if ((!showFullscreenInspector && !inlineLoupeEnabled) || config.format == ExportFormat.NOTE || blocks.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val alreadyReady = if (isPagedMode) hiResPages.isNotEmpty() else hiResLongPng != null
+        if (alreadyReady) return@LaunchedEffect
+        isRenderingHiRes = true
+        if (isPagedMode) {
+            val rendered = runCatching {
+                withContext(Dispatchers.Default) {
+                    NoteExporter.renderPdfPreviewPages(
+                        context = context,
+                        blocks = blocks,
+                        title = documentTitle,
+                        config = config,
+                        previewWidthPx = 1800,
+                        counterPrefix = counterLabel,
+                    )
+                }
+            }.getOrNull()
+            if (rendered != null) hiResPages = rendered
+        } else {
+            val rendered = runCatching {
+                withContext(Dispatchers.Default) {
+                    NoteExporter.renderPngBitmap(
+                        context = context,
+                        blocks = blocks,
+                        title = documentTitle,
+                        config = config,
+                        targetWidth = NoteExporter.LONG_IMAGE_WIDTH,
+                    )
+                }
+            }.getOrNull()
+            if (rendered != null) hiResLongPng = rendered
+        }
+        isRenderingHiRes = false
     }
 
     val pageCount = previewPages.size.coerceAtLeast(1)
@@ -300,6 +353,78 @@ fun ExportStudioScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (config.format != ExportFormat.NOTE) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (inlineLoupeEnabled) cs.primary else cs.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (inlineLoupeEnabled) cs.primary else cs.outline,
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { inlineLoupeEnabled = !inlineLoupeEnabled }
+                                        .testTag("studio_loupe_toggle"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = "Toggle magnifying glass",
+                                            tint = if (inlineLoupeEnabled) cs.onPrimary else cs.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = if (inlineLoupeEnabled) "Loupe on" else "Loupe",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (inlineLoupeEnabled) cs.onPrimary else cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = cs.surface,
+                                    border = BorderStroke(1.dp, cs.outline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(enabled = blocks.isNotEmpty()) {
+                                            showFullscreenInspector = true
+                                        }
+                                        .testTag("studio_inspect_fullscreen"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.OpenInFull,
+                                            contentDescription = "Open fullscreen zoom inspector",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Zoom",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         when {
                             config.format == ExportFormat.NOTE -> {
                                 Surface(
@@ -340,24 +465,28 @@ fun ExportStudioScreen(
                                     if (previewPages.isNotEmpty()) {
                                         HorizontalPager(
                                             state = pagerState,
+                                            userScrollEnabled = !inlineLoupeEnabled,
                                             modifier = Modifier.fillMaxSize(),
                                         ) { pageIdx ->
-                                            val bmp = previewPages.getOrNull(pageIdx)
+                                            val bmp = hiResPages.getOrNull(pageIdx) ?: previewPages.getOrNull(pageIdx)
                                             Box(
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 if (bmp != null && !bmp.isRecycled) {
-                                                    Image(
-                                                        bitmap = bmp.asImageBitmap(),
+                                                    MagnifyingPreviewImage(
+                                                        bitmap = bmp,
                                                         contentDescription = "$counterLabel ${pageIdx + 1} preview",
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier
-                                                            .height(302.dp)
-                                                            .aspectRatio(aspect)
+                                                        loupeEnabled = inlineLoupeEnabled,
+                                                        loupeZoom = 2.5f,
+                                                        onTapWhenLoupeOff = { showFullscreenInspector = true },
+                                                        imageModifier = Modifier
                                                             .shadow(10.dp, RoundedCornerShape(10.dp))
                                                             .clip(RoundedCornerShape(10.dp))
                                                             .border(1.dp, cs.outline, RoundedCornerShape(10.dp)),
+                                                        modifier = Modifier
+                                                            .height(302.dp)
+                                                            .aspectRatio(aspect),
                                                     )
                                                 }
                                             }
@@ -369,7 +498,7 @@ fun ExportStudioScreen(
                                             color = cs.primary,
                                         )
                                     }
-                                    if (isRendering && previewPages.isNotEmpty()) {
+                                    if ((isRendering || isRenderingHiRes) && previewPages.isNotEmpty()) {
                                         Surface(
                                             shape = CircleShape,
                                             color = cs.surface.copy(alpha = 0.9f),
@@ -448,19 +577,28 @@ fun ExportStudioScreen(
                                         .height(314.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    val bmp = pngPreview
+                                    val bmp = hiResLongPng ?: pngPreview
                                     if (bmp != null && !bmp.isRecycled) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
+                                        val longAspect = if (bmp.width > 0 && bmp.height > 0) {
+                                            (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.28f, 1.5f)
+                                        } else {
+                                            0.7f
+                                        }
+                                        MagnifyingPreviewImage(
+                                            bitmap = bmp,
                                             contentDescription = stringResource(R.string.cd_image_preview),
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .height(302.dp)
+                                            loupeEnabled = inlineLoupeEnabled,
+                                            loupeZoom = 2.5f,
+                                            onTapWhenLoupeOff = { showFullscreenInspector = true },
+                                            imageModifier = Modifier
                                                 .shadow(10.dp, RoundedCornerShape(10.dp))
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .border(1.dp, cs.outline, RoundedCornerShape(10.dp)),
+                                            modifier = Modifier
+                                                .height(302.dp)
+                                                .aspectRatio(longAspect),
                                         )
-                                        if (isRendering) {
+                                        if (isRendering || isRenderingHiRes) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -898,6 +1036,43 @@ fun ExportStudioScreen(
                 }
             }
         }
+    }
+
+    if (showFullscreenInspector && config.format != ExportFormat.NOTE) {
+        val currentPage = pagerState.currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        val activeBitmap = if (isPagedMode) {
+            hiResPages.getOrNull(currentPage) ?: previewPages.getOrNull(currentPage)
+        } else {
+            hiResLongPng ?: pngPreview
+        }
+        val inspectorTitle = if (isPagedMode) {
+            "$counterLabel ${currentPage + 1} of $pageCount"
+        } else {
+            activeBitmap?.takeIf { it.width > 0 }?.let {
+                val exportW = NoteExporter.LONG_IMAGE_WIDTH
+                val fullH = (it.height.toFloat() * (exportW.toFloat() / it.width.toFloat())).toInt()
+                "Long PNG • $exportW × $fullH"
+            } ?: "Long PNG"
+        }
+        ExportFullscreenInspectorDialog(
+            title = inspectorTitle,
+            bitmap = activeBitmap,
+            isLoadingHighRes = isRenderingHiRes,
+            pageIndex = currentPage,
+            pageCount = pageCount,
+            isPaged = isPagedMode,
+            onPrevPage = {
+                scope.launch {
+                    pagerState.animateScrollToPage((currentPage - 1).coerceAtLeast(0))
+                }
+            },
+            onNextPage = {
+                scope.launch {
+                    pagerState.animateScrollToPage((currentPage + 1).coerceAtMost(pageCount - 1))
+                }
+            },
+            onDismiss = { showFullscreenInspector = false },
+        )
     }
 }
 
