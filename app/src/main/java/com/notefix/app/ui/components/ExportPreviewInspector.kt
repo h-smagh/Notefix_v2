@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -300,7 +299,7 @@ fun MagnifyingPreviewImage(
 /**
  * Fullscreen interactive inspector for Export Studio previews with:
  * - Pinch-to-zoom (1×–5×), double-tap zoom (1× ↔ 2×), and clamped drag panning
- * - In-place Magic UI `Lens` mode (`2×`, `3×`, `4×`) supporting touch drag and hover
+ * - Auto-activated Magic UI `Lens` on mouse / S Pen hover
  * - Prev/Next navigation for paged PDF and PNG Card exports
  */
 @Composable
@@ -315,8 +314,6 @@ fun ExportFullscreenInspectorDialog(
     onNextPage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var loupeEnabled by remember { mutableStateOf(false) }
-    var loupeZoom by remember { mutableFloatStateOf(2f) }
     var scale by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -384,44 +381,6 @@ fun ExportFullscreenInspectorDialog(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (loupeEnabled) Color(0xFFECEAE4) else Color(0xFF232320),
-                    border = BorderStroke(
-                        1.dp,
-                        if (loupeEnabled) Color(0xFFECEAE4) else Color.White.copy(alpha = 0.14f),
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            loupeEnabled = !loupeEnabled
-                            if (loupeEnabled) {
-                                scale = 1f
-                                pan = Offset.Zero
-                            }
-                        }
-                        .testTag("inspector_loupe_toggle"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = "Toggle Zoom Area lens",
-                            tint = if (loupeEnabled) Color(0xFF1A1917) else Color(0xFFECEAE4),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (loupeEnabled) "Lens on" else "Lens",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (loupeEnabled) Color(0xFF1A1917) else Color(0xFFECEAE4),
-                        )
-                    }
-                }
-
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
@@ -446,36 +405,29 @@ fun ExportFullscreenInspectorDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .onSizeChanged { viewportSize = it }
-                    .let { base ->
-                        if (loupeEnabled) {
-                            base
-                        } else {
-                            base
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onDoubleTap = {
-                                            if (scale > 1.2f) {
-                                                scale = 1f
-                                                pan = Offset.Zero
-                                            } else {
-                                                scale = 2f
-                                                pan = Offset.Zero
-                                            }
-                                        },
-                                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    scale = 2f
+                                    pan = Offset.Zero
                                 }
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { _, panChange, zoomChange, _ ->
-                                        val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
-                                        val nextPan = if (nextScale <= 1.01f) {
-                                            Offset.Zero
-                                        } else {
-                                            clampPan(pan + panChange, nextScale)
-                                        }
-                                        scale = nextScale
-                                        pan = nextPan
-                                    }
-                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            val nextPan = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                clampPan(pan + panChange, nextScale)
+                            }
+                            scale = nextScale
+                            pan = nextPan
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -484,8 +436,8 @@ fun ExportFullscreenInspectorDialog(
                     MagnifyingPreviewImage(
                         bitmap = bitmap,
                         contentDescription = "$title fullscreen preview",
-                        loupeEnabled = loupeEnabled,
-                        loupeZoom = loupeZoom,
+                        loupeEnabled = false,
+                        loupeZoom = 2f,
                         loupeDiameter = 172.dp,
                         modifier = Modifier
                             .fillMaxSize()
@@ -532,81 +484,51 @@ fun ExportFullscreenInspectorDialog(
                     Spacer(modifier = Modifier.width(10.dp))
                 }
 
-                if (loupeEnabled) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFF232320))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        listOf(2f, 3f, 4f).forEach { level ->
-                            val selected = loupeZoom == level
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) Color(0xFFECEAE4) else Color.Transparent)
-                                    .clickable { loupeZoom = level }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = "${level.toInt()}×",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color(0xFF1A1917) else Color(0xFFBDBBB3),
-                                )
-                            }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF232320))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(1f, 2f, 3f).forEach { level ->
+                        val selected = abs(scale - level) < 0.2f
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) Color(0xFFECEAE4) else Color.Transparent)
+                                .clickable {
+                                    scale = level
+                                    pan = if (level <= 1.01f) Offset.Zero else clampPan(pan, level)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "${level.toInt()}×",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color(0xFF1A1917) else Color(0xFFBDBBB3),
+                            )
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFF232320))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        listOf(1f, 2f, 3f).forEach { level ->
-                            val selected = abs(scale - level) < 0.2f
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) Color(0xFFECEAE4) else Color.Transparent)
-                                    .clickable {
-                                        scale = level
-                                        pan = if (level <= 1.01f) Offset.Zero else clampPan(pan, level)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = "${level.toInt()}×",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color(0xFF1A1917) else Color(0xFFBDBBB3),
-                                )
-                            }
-                        }
-                        if (scale > 1.05f) {
-                            Icon(
-                                imageVector = Icons.Outlined.ZoomIn,
-                                contentDescription = null,
-                                tint = Color(0xFF9C9A93),
-                                modifier = Modifier
-                                    .padding(start = 4.dp, end = 2.dp)
-                                    .size(14.dp),
-                            )
-                            Text(
-                                text = "${String.format(java.util.Locale.US, "%.1f", scale)}×",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                color = Color(0xFFBDBBB3),
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                        }
+                    if (scale > 1.05f) {
+                        Icon(
+                            imageVector = Icons.Outlined.ZoomIn,
+                            contentDescription = null,
+                            tint = Color(0xFF9C9A93),
+                            modifier = Modifier
+                                .padding(start = 4.dp, end = 2.dp)
+                                .size(14.dp),
+                        )
+                        Text(
+                            text = "${String.format(java.util.Locale.US, "%.1f", scale)}×",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = Color(0xFFBDBBB3),
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
                     }
                 }
 

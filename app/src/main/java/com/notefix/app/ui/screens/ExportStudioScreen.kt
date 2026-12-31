@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -137,7 +136,6 @@ fun ExportStudioScreen(
     var pngPreview by remember { mutableStateOf<Bitmap?>(null) }
     var isRendering by remember { mutableStateOf(false) }
 
-    var inlineLoupeEnabled by remember { mutableStateOf(false) }
     var showFullscreenInspector by remember { mutableStateOf(false) }
     var hiResPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var hiResLongPng by remember { mutableStateOf<Bitmap?>(null) }
@@ -154,7 +152,6 @@ fun ExportStudioScreen(
             previewPages = emptyList()
             pngPreview = null
             isRendering = false
-            inlineLoupeEnabled = false
             showFullscreenInspector = false
             return@LaunchedEffect
         }
@@ -186,9 +183,9 @@ fun ExportStudioScreen(
         isRendering = false
     }
 
-    // Lazily render sharper bitmaps when opening fullscreen inspector or enabling inline loupe
-    LaunchedEffect(showFullscreenInspector, inlineLoupeEnabled, blocks, documentTitle, config) {
-        if ((!showFullscreenInspector && !inlineLoupeEnabled) || config.format == ExportFormat.NOTE || blocks.isEmpty()) {
+    // Lazily render sharper bitmaps when opening fullscreen inspector
+    LaunchedEffect(showFullscreenInspector, blocks, documentTitle, config) {
+        if (!showFullscreenInspector || config.format == ExportFormat.NOTE || blocks.isEmpty()) {
             return@LaunchedEffect
         }
         val alreadyReady = if (isPagedMode) hiResPages.isNotEmpty() else hiResLongPng != null
@@ -359,39 +356,8 @@ fun ExportStudioScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                horizontalArrangement = Arrangement.End,
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (inlineLoupeEnabled) cs.primary else cs.surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (inlineLoupeEnabled) cs.primary else cs.outline,
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { inlineLoupeEnabled = !inlineLoupeEnabled }
-                                        .testTag("studio_loupe_toggle"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Search,
-                                            contentDescription = "Toggle magnifying glass",
-                                            tint = if (inlineLoupeEnabled) cs.onPrimary else cs.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = if (inlineLoupeEnabled) "Lens on" else "Lens",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (inlineLoupeEnabled) cs.onPrimary else cs.onSurfaceVariant,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = cs.surface,
@@ -465,7 +431,6 @@ fun ExportStudioScreen(
                                     if (previewPages.isNotEmpty()) {
                                         HorizontalPager(
                                             state = pagerState,
-                                            userScrollEnabled = !inlineLoupeEnabled,
                                             modifier = Modifier.fillMaxSize(),
                                         ) { pageIdx ->
                                             val bmp = hiResPages.getOrNull(pageIdx) ?: previewPages.getOrNull(pageIdx)
@@ -477,7 +442,7 @@ fun ExportStudioScreen(
                                                     MagnifyingPreviewImage(
                                                         bitmap = bmp,
                                                         contentDescription = "$counterLabel ${pageIdx + 1} preview",
-                                                        loupeEnabled = inlineLoupeEnabled,
+                                                        loupeEnabled = false,
                                                         loupeZoom = 2f,
                                                         onTapWhenLoupeOff = { showFullscreenInspector = true },
                                                         lensClipShape = RoundedCornerShape(10.dp),
@@ -588,7 +553,7 @@ fun ExportStudioScreen(
                                         MagnifyingPreviewImage(
                                             bitmap = bmp,
                                             contentDescription = stringResource(R.string.cd_image_preview),
-                                            loupeEnabled = inlineLoupeEnabled,
+                                            loupeEnabled = false,
                                             loupeZoom = 2f,
                                             onTapWhenLoupeOff = { showFullscreenInspector = true },
                                             lensClipShape = RoundedCornerShape(10.dp),

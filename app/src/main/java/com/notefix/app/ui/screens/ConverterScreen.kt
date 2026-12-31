@@ -60,7 +60,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -299,7 +298,7 @@ private fun InputEditorPane(
 ) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(PANE_CORNER)
     val focusRequester = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
 
@@ -321,26 +320,27 @@ private fun InputEditorPane(
         border = BorderStroke(if (isFocused && expanded) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header
+            // Consistent 56dp upper bar matching OutputViewerPane
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(PANE_HEADER_HEIGHT)
                     .background(colors.headerSurface)
                     .then(
                         if (showCollapseToggle) Modifier.clickable(onClick = onToggleExpanded) else Modifier
                     )
-                    .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                    .padding(start = 14.dp, end = if (hasContent) 6.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(cs.surfaceVariant),
                         contentAlignment = Alignment.Center,
@@ -377,7 +377,7 @@ private fun InputEditorPane(
                 if (hasContent) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Surface(
                             onClick = onPaste,
@@ -386,7 +386,9 @@ private fun InputEditorPane(
                             modifier = Modifier.testTag("paste_button"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -405,7 +407,9 @@ private fun InputEditorPane(
                         }
                         IconButton(
                             onClick = onClear,
-                            modifier = Modifier.testTag("clear_button"),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("clear_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
@@ -417,7 +421,9 @@ private fun InputEditorPane(
                         if (showCollapseToggle) {
                             IconButton(
                                 onClick = onToggleExpanded,
-                                modifier = Modifier.testTag("toggle_raw_button"),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("toggle_raw_button"),
                             ) {
                                 Icon(
                                     imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -459,7 +465,10 @@ private fun InputEditorPane(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 196.dp, max = 520.dp)
+                            .heightIn(
+                                min = if (rawInput.isEmpty()) PANE_EMPTY_BODY_MIN_HEIGHT else PANE_CONTENT_BODY_MIN_HEIGHT,
+                                max = 520.dp,
+                            )
                             .verticalScroll(rememberScrollState())
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -474,7 +483,7 @@ private fun InputEditorPane(
                             onValueChange = onChangeInput,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = if (rawInput.isEmpty() && !isFocused) 164.dp else 140.dp)
+                                .heightIn(min = if (rawInput.isEmpty()) PANE_EMPTY_BODY_MIN_HEIGHT - 32.dp else 140.dp)
                                 .focusRequester(focusRequester)
                                 .onFocusChanged { isFocused = it.isFocused }
                                 .testTag("raw_note_input"),
@@ -506,7 +515,7 @@ private fun InputEditorPane(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -527,7 +536,7 @@ private fun InputEditorPane(
                                 }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         text = "Paste your NotebookLM note",
@@ -588,11 +597,17 @@ private fun OutputViewerPane(
 ) {
     val cs = MaterialTheme.colorScheme
     val colors = LocalNoteFixColors.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(PANE_CORNER)
     val isPreview = state.outputViewMode == OutputViewMode.PREVIEW
     val isPlain = !isPreview && state.options.outputMode == OutputMode.UNICODE
     val isHtml = !isPreview && state.options.outputMode == OutputMode.RICHTEXT
     val isMd = !isPreview && state.options.outputMode == OutputMode.MARKDOWN
+
+    val activeOutputModeLabel = when (state.options.outputMode) {
+        OutputMode.UNICODE -> stringResource(R.string.output_unicode_short)
+        OutputMode.RICHTEXT -> stringResource(R.string.output_richtext_short)
+        OutputMode.MARKDOWN -> stringResource(R.string.output_markdown_short)
+    }
 
     Surface(
         modifier = modifier,
@@ -602,64 +617,124 @@ private fun OutputViewerPane(
         border = BorderStroke(1.dp, cs.outline),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pane header with segmented switcher + Share & Copy icons
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.headerSurface)
-                    .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            // Consistent 56dp upper bar matching InputEditorPane
+            if (!state.hasContent) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(cs.surfaceVariant)
-                        .padding(3.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        .fillMaxWidth()
+                        .height(PANE_HEADER_HEIGHT)
+                        .background(colors.headerSurface)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    ViewToggleChip(
-                        label = stringResource(R.string.preview_label),
-                        selected = isPreview,
-                        testTag = "view_preview",
-                        onClick = { onSelectViewMode(OutputViewMode.PREVIEW) },
-                    )
-                    ViewToggleChip(
-                        label = stringResource(R.string.source_plain_label),
-                        selected = isPlain,
-                        testTag = "output_mode_unicode",
-                        onClick = {
-                            onSelectOutputMode(OutputMode.UNICODE)
-                            onSelectViewMode(OutputViewMode.SOURCE)
-                        },
-                    )
-                    ViewToggleChip(
-                        label = stringResource(R.string.source_html_label),
-                        selected = isHtml,
-                        testTag = "output_mode_richtext",
-                        onClick = {
-                            onSelectOutputMode(OutputMode.RICHTEXT)
-                            onSelectViewMode(OutputViewMode.SOURCE)
-                        },
-                    )
-                    ViewToggleChip(
-                        label = stringResource(R.string.output_markdown_short),
-                        selected = isMd,
-                        testTag = "output_mode_markdown",
-                        onClick = {
-                            onSelectOutputMode(OutputMode.MARKDOWN)
-                            onSelectViewMode(OutputViewMode.SOURCE)
-                        },
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.fixed_note_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = cs.surfaceVariant,
+                    ) {
+                        Text(
+                            text = activeOutputModeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            maxLines = 1,
+                        )
+                    }
                 }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(PANE_HEADER_HEIGHT)
+                        .background(colors.headerSurface)
+                        .padding(start = 10.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(cs.surfaceVariant)
+                            .padding(3.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ViewToggleChip(
+                            label = stringResource(R.string.preview_label),
+                            selected = isPreview,
+                            testTag = "view_preview",
+                            onClick = { onSelectViewMode(OutputViewMode.PREVIEW) },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.source_plain_label),
+                            selected = isPlain,
+                            testTag = "output_mode_unicode",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.UNICODE)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.source_html_label),
+                            selected = isHtml,
+                            testTag = "output_mode_richtext",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.RICHTEXT)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                        ViewToggleChip(
+                            label = stringResource(R.string.output_markdown_short),
+                            selected = isMd,
+                            testTag = "output_mode_markdown",
+                            onClick = {
+                                onSelectOutputMode(OutputMode.MARKDOWN)
+                                onSelectViewMode(OutputViewMode.SOURCE)
+                            },
+                        )
+                    }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.hasContent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         IconButton(
                             onClick = onShare,
-                            modifier = Modifier.testTag("output_share_button"),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("output_share_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
@@ -668,22 +743,19 @@ private fun OutputViewerPane(
                                 tint = cs.onSurfaceVariant,
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = onCopyPlain,
-                        enabled = state.hasContent,
-                        modifier = Modifier.testTag("copy_plain_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (plainCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = stringResource(R.string.copy_plain),
-                            modifier = Modifier.size(18.dp),
-                            tint = when {
-                                plainCopied -> colors.success
-                                state.hasContent -> cs.onSurfaceVariant
-                                else -> colors.textMuted.copy(alpha = 0.35f)
-                            },
-                        )
+                        IconButton(
+                            onClick = onCopyPlain,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("copy_plain_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (plainCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = stringResource(R.string.copy_plain),
+                                modifier = Modifier.size(18.dp),
+                                tint = if (plainCopied) colors.success else cs.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -772,11 +844,13 @@ private fun OutputViewerPane(
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
             }
 
-            // Output body
+            // Output body (exact same min-height & padding as InputEditorPane when empty)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp)
+                    .heightIn(
+                        min = if (!state.hasContent) PANE_EMPTY_BODY_MIN_HEIGHT else PANE_CONTENT_BODY_MIN_HEIGHT,
+                    )
                     .padding(16.dp)
                     .testTag("fixed_note_output"),
                 contentAlignment = if (!state.hasContent) Alignment.Center else Alignment.TopStart,
@@ -785,9 +859,9 @@ private fun OutputViewerPane(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp, horizontal = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -801,12 +875,12 @@ private fun OutputViewerPane(
                                 imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
-                                tint = cs.onSurfaceVariant,
+                                tint = cs.onSurface,
                             )
                         }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = "Clean output appears here",
@@ -873,14 +947,14 @@ private fun ViewToggleChip(
     val activeShape = RoundedCornerShape(7.dp)
     Box(
         modifier = Modifier
-            .minimumInteractiveComponentSize()
+            .height(32.dp)
             .clip(activeShape)
             .background(if (selected) colors.segmentActive else Color.Transparent)
             .then(
                 if (selected) Modifier.border(0.75.dp, cs.outline, activeShape) else Modifier
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 11.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
@@ -894,6 +968,11 @@ private fun ViewToggleChip(
         )
     }
 }
+
+private val PANE_CORNER = 18.dp
+private val PANE_HEADER_HEIGHT = 56.dp
+private val PANE_EMPTY_BODY_MIN_HEIGHT = 248.dp
+private val PANE_CONTENT_BODY_MIN_HEIGHT = 196.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
